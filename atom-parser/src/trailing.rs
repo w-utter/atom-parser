@@ -21,6 +21,87 @@ impl<O: Offset, I: Parse<O>> Trailing<O, I> {
             _pd: core::marker::PhantomData,
         })
     }
+
+    pub fn parse_from_predicate<
+        T: Reader<O>,
+        P: Options,
+        const M: usize,
+        F: FnMut(&[u8; M]) -> bool,
+        const ADVANCE_AFTER_PREDICATE: bool,
+    >(
+        reader: &mut T,
+        _: P,
+        f: F,
+    ) -> Result<Self, ParseError> {
+        let offset = reader.offset();
+        let size = reader.read_until::<_, _, ADVANCE_AFTER_PREDICATE>(f)?;
+        Ok(Self {
+            size,
+            offset,
+            _pd: core::marker::PhantomData,
+        })
+    }
+}
+
+pub struct TrailingPredicateParse<
+    P,
+    O: Unpin,
+    R,
+    T,
+    F,
+    const M: usize,
+    const ADVANCE_AFTER_PREDICATE: bool,
+>(
+    P,
+    O,
+    crate::reader::async_reader::AsyncReadUntil<F, R, O, M, ADVANCE_AFTER_PREDICATE>,
+    core::marker::PhantomData<T>,
+);
+
+impl<
+    T: AsyncParse<O> + Unpin,
+    P: Options + Unpin,
+    F: FnMut(&[u8; M]) -> bool + Unpin,
+    const M: usize,
+    const ADVANCE_AFTER_PRED: bool,
+    R: PollReader<O> + Unpin,
+    O: Offset + Unpin,
+> Future for TrailingPredicateParse<P, O, R, T, F, M, ADVANCE_AFTER_PRED>
+where
+    <T as Parsed>::Output<O>: Unpin,
+{
+    type Output = Result<Trailing<O, T>, ParseError>;
+    fn poll(
+        mut self: core::pin::Pin<&mut Self>,
+        cx: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<Self::Output> {
+        let size = core::task::ready!(core::pin::Pin::new(&mut self.2).poll(cx)?);
+        core::task::Poll::Ready(Ok(Trailing {
+            offset: self.1,
+            size,
+            _pd: core::marker::PhantomData,
+        }))
+    }
+}
+
+impl<
+    T: AsyncParse<O> + Unpin,
+    P: Options + Unpin,
+    F: FnMut(&[u8; M]) -> bool + Unpin,
+    const M: usize,
+    const ADVANCE_AFTER_PRED: bool,
+    R: PollReader<O> + Unpin,
+    O: Offset + Unpin,
+> TakeReader<P, R> for TrailingPredicateParse<P, O, R, T, F, M, ADVANCE_AFTER_PRED>
+where
+    <T as Parsed>::Output<O>: Unpin,
+{
+    fn take_reader(self) -> (R, P) {
+        (self.2.reader, self.0)
+    }
+    fn borrow_reader(&mut self) -> (&mut R, &P) {
+        (&mut self.2.reader, &self.0)
+    }
 }
 
 impl<O: Offset, I: Parse<O>, S> Trailing<O, I, S> {
@@ -83,6 +164,25 @@ where
     ) -> TrailingParse<P, O, R, T> {
         let size = reader.remaining_size();
         TrailingParse(reader, options, size, core::marker::PhantomData)
+    }
+
+    pub fn create_fut_from_predicate<
+        P: Options + Unpin,
+        R: PollReader<O> + Unpin,
+        F: FnMut(&[u8; M]) -> bool,
+        const M: usize,
+        const ADVANCE_AFTER_PREDICATE: bool,
+    >(
+        reader: R,
+        options: P,
+        f: F,
+    ) -> TrailingPredicateParse<P, O, R, T, F, M, ADVANCE_AFTER_PREDICATE> {
+        TrailingPredicateParse(
+            options,
+            reader.offset(),
+            crate::reader::async_reader::AsyncReadUntil::read_until(reader, f),
+            core::marker::PhantomData,
+        )
     }
 }
 

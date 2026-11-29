@@ -6,7 +6,25 @@ pub trait Reader<O: Offset>: SwapOffsets<O> {
     fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError>;
     // reads a cstr and returns its length (not including nul)
     // and advances the cursor after the string
-    fn read_cstr(&mut self) -> Result<O, IoError>;
+    fn read_cstr(&mut self) -> Result<O, IoError> {
+        self.read_until::<_, _, true>(|[b]| *b == 0x0)
+    }
+
+    fn read_until<F: FnMut(&[u8; M]) -> bool, const M: usize, const ADVANCE_AFTER_PRED: bool>(
+        &mut self,
+        f: F,
+    ) -> Result<O, IoError>;
+    fn read_until_with_hash<
+        F: FnMut(&[u8; M]) -> bool,
+        const M: usize,
+        H: crate::Hasher,
+        const ADVANCE_AFTER_PRED: bool,
+    >(
+        &mut self,
+        f: F,
+        hasher: &mut H,
+    ) -> Result<O, IoError>;
+
     fn seek(&mut self, amt: O) -> Result<(), IoError>;
 
     fn read_with_hash<H: crate::Hasher>(
@@ -15,7 +33,9 @@ pub trait Reader<O: Offset>: SwapOffsets<O> {
         hasher: &mut H,
     ) -> Result<(), IoError>;
     fn seek_with_hash<H: crate::Hasher>(&mut self, amt: O, hasher: &mut H) -> Result<(), IoError>;
-    fn read_cstr_with_hash<H: crate::Hasher>(&mut self, hasher: &mut H) -> Result<O, IoError>;
+    fn read_cstr_with_hash<H: crate::Hasher>(&mut self, hasher: &mut H) -> Result<O, IoError> {
+        self.read_until_with_hash::<_, _, _, true>(|[b]| *b == 0x0, hasher)
+    }
 
     fn seek_remaining(&mut self) -> Result<(), IoError> {
         self.seek(self.remaining_size())
@@ -92,10 +112,6 @@ impl<'a, O: Offset, R: Reader<O>> Reader<O> for &'a mut R {
         R::read(self, bytes)
     }
 
-    fn read_cstr(&mut self) -> Result<O, IoError> {
-        R::read_cstr(self)
-    }
-
     fn seek(&mut self, amt: O) -> Result<(), IoError> {
         R::seek(self, amt)
     }
@@ -123,7 +139,22 @@ impl<'a, O: Offset, R: Reader<O>> Reader<O> for &'a mut R {
     fn seek_with_hash<H: crate::Hasher>(&mut self, amt: O, hasher: &mut H) -> Result<(), IoError> {
         R::seek_with_hash(self, amt, hasher)
     }
-    fn read_cstr_with_hash<H: crate::Hasher>(&mut self, hasher: &mut H) -> Result<O, IoError> {
-        R::read_cstr_with_hash(self, hasher)
+    fn read_until<F: FnMut(&[u8; M]) -> bool, const M: usize, const ADVANCE_AFTER_PRED: bool>(
+        &mut self,
+        f: F,
+    ) -> Result<O, IoError> {
+        R::read_until::<_, _, ADVANCE_AFTER_PRED>(self, f)
+    }
+    fn read_until_with_hash<
+        F: FnMut(&[u8; M]) -> bool,
+        const M: usize,
+        H: crate::Hasher,
+        const ADVANCE_AFTER_PRED: bool,
+    >(
+        &mut self,
+        f: F,
+        hasher: &mut H,
+    ) -> Result<O, IoError> {
+        R::read_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(self, f, hasher)
     }
 }

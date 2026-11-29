@@ -77,16 +77,6 @@ mod in_memory {
             Ok(())
         }
 
-        fn read_cstr(&mut self) -> Result<usize, IoError> {
-            let bytes = &self.bytes.bytes()[self.offset..];
-            let len = bytes
-                .iter()
-                .position(|&byte| byte == b'\0')
-                .ok_or(IoError::UnexpectedEndOfData)?;
-            self.offset += len + 1;
-            Ok(len)
-        }
-
         fn seek(&mut self, amt: usize) -> Result<(), IoError> {
             let remaining = Reader::remaining_size(self);
             if amt > remaining {
@@ -151,12 +141,41 @@ mod in_memory {
             hasher.hash(&self.bytes.bytes()[starting_offset..ending_offset]);
             Ok(())
         }
-        fn read_cstr_with_hash<H: crate::Hasher>(
+
+        fn read_until<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
             &mut self,
+            mut f: F,
+        ) -> Result<usize, IoError> {
+            let bytes = &self.bytes.bytes()[self.offset..];
+            let out_len = bytes
+                .array_windows::<M>()
+                .position(|bytes| f(bytes))
+                .ok_or(IoError::UnexpectedEndOfData)?;
+            let mut len = out_len;
+
+            if ADVANCE_AFTER_PRED {
+                len += M;
+            }
+            self.offset += len;
+            Ok(out_len)
+        }
+
+        fn read_until_with_hash<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            H: crate::Hasher,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            &mut self,
+            f: F,
             hasher: &mut H,
         ) -> Result<usize, IoError> {
             let starting_offset = self.offset;
-            let res = self.read_cstr()?;
+            let res = self.read_until::<_, _, ADVANCE_AFTER_PRED>(f)?;
             let ending_offset = self.offset;
             hasher.hash(&self.bytes.bytes()[starting_offset..ending_offset]);
             Ok(res)
@@ -180,17 +199,48 @@ mod in_memory {
             core::task::Poll::Ready(Ok(()))
         }
 
-        fn poll_read_cstr(
+        fn poll_read_until<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
             mut self: core::pin::Pin<&mut Self>,
             _: &mut core::task::Context<'_>,
+            mut f: F,
         ) -> core::task::Poll<Result<usize, IoError>> {
             let bytes = &self.bytes.bytes()[self.offset..];
-            let len = bytes
-                .iter()
-                .position(|&byte| byte == b'\0')
+            let out_len = bytes
+                .array_windows::<M>()
+                .position(|bytes| f(bytes))
                 .ok_or(IoError::UnexpectedEndOfData)?;
-            self.offset += len + 1;
-            core::task::Poll::Ready(Ok(len))
+            let mut len = out_len;
+
+            if ADVANCE_AFTER_PRED {
+                len += M;
+            }
+            self.offset += len;
+            core::task::Poll::Ready(Ok(out_len))
+        }
+
+        fn poll_read_until_with_hash<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            H: crate::Hasher,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            mut self: core::pin::Pin<&mut Self>,
+            cx: &mut core::task::Context<'_>,
+            f: F,
+            hasher: &mut H,
+        ) -> core::task::Poll<Result<usize, IoError>> {
+            let starting_offset = self.offset;
+            let res = core::task::ready!(
+                self.as_mut()
+                    .poll_read_until::<_, _, ADVANCE_AFTER_PRED>(cx, f)
+            )?;
+            let ending_offset = self.offset;
+            hasher.hash(&self.bytes.bytes()[starting_offset..ending_offset]);
+            core::task::Poll::Ready(Ok(res))
         }
 
         fn seek_start(
@@ -271,17 +321,6 @@ mod in_memory {
             core::task::ready!(self.poll_read(cx, buf))?;
             hasher.hash(buf);
             core::task::Poll::Ready(Ok(()))
-        }
-        fn poll_read_cstr_with_hash<H: crate::Hasher>(
-            mut self: core::pin::Pin<&mut Self>,
-            cx: &mut core::task::Context<'_>,
-            hasher: &mut H,
-        ) -> core::task::Poll<Result<usize, IoError>> {
-            let starting_offset = self.offset;
-            let res = core::task::ready!(self.as_mut().poll_read_cstr(cx))?;
-            let ending_offset = self.offset;
-            hasher.hash(&self.bytes.bytes()[starting_offset..ending_offset]);
-            core::task::Poll::Ready(Ok(res))
         }
 
         fn seek_start_with_hash<H: crate::Hasher>(
@@ -418,20 +457,34 @@ mod file_backed {
             Ok(())
         }
 
-        fn read_cstr(&mut self) -> Result<u64, IoError> {
+        fn read_until<
+            F2: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            &mut self,
+            mut f: F2,
+        ) -> Result<u64, IoError> {
             let mut len = 0;
+
             if let Some(offset) = self.buffer_offset.as_mut() {
                 let bytes = &self.buffer[*offset..];
 
-                if let Some(pos) = bytes.iter().position(|&byte| byte == b'\0') {
-                    *offset += pos + 1;
-                    return Ok(pos as u64);
+                if let Some(out_pos) = bytes.array_windows::<M>().position(|bytes| f(bytes)) {
+                    let mut pos = out_pos;
+                    if ADVANCE_AFTER_PRED {
+                        pos += M;
+                    }
+                    *offset += pos;
+                    return Ok(out_pos as u64);
                 }
                 len = bytes.len();
             }
 
+            let mut withstanding = vec![];
             if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
-                self.file_offset += offset as u64;
+                withstanding = self.buffer[core::cmp::max((N + 1) - M, offset)..].to_owned();
+                self.file_offset += N as u64;
             }
 
             loop {
@@ -442,12 +495,113 @@ mod file_backed {
                 let fd = self.fd.borrow();
                 fd.read_exact_at(read_buf, self.file_offset)?;
 
-                if let Some(pos) = read_buf.iter().position(|&byte| byte == b'\0') {
-                    self.buffer_offset = Some(pos + 1);
-                    return Ok((len + pos) as u64);
+                let mut prev_buf = core::mem::take(&mut withstanding);
+                if !prev_buf.is_empty() {
+                    prev_buf.extend_from_slice(&read_buf[..(M - 1)]);
+
+                    if let Some(offset) = prev_buf.array_windows::<M>().position(|bytes| f(bytes)) {
+                        self.file_offset -= offset as u64;
+                        len -= offset;
+
+                        if ADVANCE_AFTER_PRED {
+                            self.file_offset += M as u64;
+                        }
+                        self.buffer_offset = None;
+                        return Ok(len as u64);
+                    }
+                }
+
+                if let Some(out_pos) = read_buf.array_windows::<M>().position(|bytes| f(bytes)) {
+                    let mut pos = out_pos;
+                    if ADVANCE_AFTER_PRED {
+                        pos += M;
+                    }
+
+                    self.buffer_offset = Some(pos);
+                    return Ok((len + out_pos) as u64);
                 }
                 len += read_buf.len();
                 self.file_offset += read_buf.len() as u64;
+
+                withstanding = read_buf[((read_buf.len() + 1) - M)..].to_owned();
+            }
+        }
+
+        fn read_until_with_hash<
+            F2: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            H: crate::Hasher,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            &mut self,
+            mut f: F2,
+            hasher: &mut H,
+        ) -> Result<u64, IoError> {
+            let mut len = 0;
+
+            if let Some(offset) = self.buffer_offset.as_mut() {
+                let bytes = &self.buffer[*offset..];
+
+                if let Some(out_pos) = bytes.array_windows::<M>().position(|bytes| f(bytes)) {
+                    let mut pos = out_pos;
+                    if ADVANCE_AFTER_PRED {
+                        pos += M;
+                    }
+                    hasher.hash(&self.buffer[*offset..*offset + pos]);
+                    *offset += pos;
+                    return Ok(out_pos as u64);
+                }
+                len = bytes.len();
+            }
+
+            let mut withstanding = vec![];
+
+            if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
+                withstanding = self.buffer[core::cmp::max((N + 1) - M, offset)..].to_owned();
+                self.file_offset += N as u64;
+            }
+
+            loop {
+                let remaining = Reader::remaining_size(self);
+                let read_buf = &mut self.buffer[..core::cmp::min(remaining as usize, N)];
+
+                use std::os::unix::fs::FileExt;
+                let fd = self.fd.borrow();
+                fd.read_exact_at(read_buf, self.file_offset)?;
+
+                let mut prev_buf = core::mem::take(&mut withstanding);
+                if !prev_buf.is_empty() {
+                    prev_buf.extend_from_slice(&read_buf[..(M - 1)]);
+
+                    if let Some(offset) = prev_buf.array_windows::<M>().position(|bytes| f(bytes)) {
+                        self.file_offset -= offset as u64;
+                        len -= offset;
+                        let mut hash_offset = offset;
+
+                        if ADVANCE_AFTER_PRED {
+                            self.file_offset += M as u64;
+                            hash_offset += M;
+                        }
+                        hasher.hash(&prev_buf[..hash_offset]);
+                        self.buffer_offset = None;
+                        return Ok(len as u64);
+                    }
+                }
+
+                if let Some(out_pos) = read_buf.array_windows::<M>().position(|bytes| f(bytes)) {
+                    let mut pos = out_pos;
+                    if ADVANCE_AFTER_PRED {
+                        pos += M;
+                    }
+                    hasher.hash(&read_buf[..pos]);
+
+                    self.buffer_offset = Some(pos);
+                    return Ok((len + out_pos) as u64);
+                }
+                len += read_buf.len();
+                self.file_offset += read_buf.len() as u64;
+                hasher.hash(&read_buf[..((read_buf.len() + 1) - M)]);
+                withstanding = read_buf[((read_buf.len() + 1) - M)..].to_owned();
             }
         }
 
@@ -570,45 +724,6 @@ mod file_backed {
             }
             Ok(())
         }
-
-        fn read_cstr_with_hash<H: crate::Hasher>(
-            &mut self,
-            hasher: &mut H,
-        ) -> Result<u64, IoError> {
-            let mut len = 0;
-            if let Some(offset) = self.buffer_offset.as_mut() {
-                let bytes = &self.buffer[*offset..];
-
-                if let Some(pos) = bytes.iter().position(|&byte| byte == b'\0') {
-                    hasher.hash(&self.buffer[*offset..*offset + pos + 1]);
-                    *offset += pos + 1;
-                    return Ok(pos as u64);
-                }
-                len = bytes.len();
-            }
-
-            if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
-                self.file_offset += offset as u64;
-            }
-
-            loop {
-                let remaining = Reader::remaining_size(self);
-                let read_buf = &mut self.buffer[..core::cmp::min(remaining as usize, N)];
-
-                use std::os::unix::fs::FileExt;
-                let fd = self.fd.borrow();
-                fd.read_exact_at(read_buf, self.file_offset)?;
-
-                if let Some(pos) = read_buf.iter().position(|&byte| byte == b'\0') {
-                    hasher.hash(&read_buf[..pos]);
-                    self.buffer_offset = Some(pos + 1);
-                    return Ok((len + pos) as u64);
-                }
-                len += read_buf.len();
-                hasher.hash(read_buf);
-                self.file_offset += read_buf.len() as u64;
-            }
-        }
     }
 
     pub struct AsyncFileReader<F, const N: usize> {
@@ -618,10 +733,11 @@ mod file_backed {
         buffer_offset: Option<usize>,
         file_len: u64,
         io_task: Option<std::thread::JoinHandle<Result<[u8; N], IoError>>>,
-        cstr_task: Option<std::thread::JoinHandle<Result<u64, IoError>>>,
+        read_until_task: Option<(
+            Vec<u8>,
+            std::thread::JoinHandle<Result<(u64, [u8; N]), IoError>>,
+        )>,
         extent_task: Option<std::thread::JoinHandle<Result<Vec<u8>, IoError>>>,
-        cstr_hash_task:
-            Option<std::thread::JoinHandle<Result<(u64, Option<usize>, [u8; N]), IoError>>>,
         seek_hash_task: Option<
             Result<
                 (),
@@ -643,18 +759,16 @@ mod file_backed {
                 buffer_offset: None,
                 file_len: len,
                 io_task: None,
-                cstr_task: None,
+                read_until_task: None,
                 extent_task: None,
-                cstr_hash_task: None,
                 seek_hash_task: None,
                 tasks_finished: std::sync::Arc::new(std::sync::atomic::AtomicU8::from(0)),
             }
         }
         const IO_TASK: u8 = 1 << 0;
-        const CSTR_TASK: u8 = 1 << 1;
+        const READ_UNTIL_TASK: u8 = 1 << 1;
         const EXTENT_TASK: u8 = 1 << 2;
         const HASH_SEEK_TASK: u8 = 1 << 3;
-        const HASH_CSTR_TASK: u8 = 1 << 4;
     }
 
     impl<F: Clone + core::borrow::Borrow<std::fs::File>, const N: usize> Clone
@@ -673,7 +787,7 @@ mod file_backed {
             }
             // drop any task if its pending for whatever reason
             self.io_task = None;
-            self.cstr_task = None;
+            self.read_until_task = None;
             self.extent_task = None;
             self.tasks_finished
                 .store(0, std::sync::atomic::Ordering::SeqCst);
@@ -757,77 +871,97 @@ mod file_backed {
             core::task::Poll::Ready(Ok(()))
         }
 
-        fn poll_read_cstr(
+        fn poll_read_until<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
             mut self: core::pin::Pin<&mut Self>,
             cx: &mut core::task::Context<'_>,
+            mut f: F,
         ) -> core::task::Poll<Result<u64, IoError>> {
-            if self.cstr_task.is_some() {
+            if self.read_until_task.is_some() {
                 if self
                     .tasks_finished
                     .load(std::sync::atomic::Ordering::SeqCst)
-                    & Self::CSTR_TASK
+                    & Self::READ_UNTIL_TASK
                     == 0
                 {
                     return core::task::Poll::Pending;
                 }
+
                 // clear bit
                 self.tasks_finished
-                    .fetch_and(!Self::CSTR_TASK, std::sync::atomic::Ordering::SeqCst);
+                    .fetch_and(!Self::READ_UNTIL_TASK, std::sync::atomic::Ordering::SeqCst);
 
-                match core::mem::take(&mut self.cstr_task)
-                    .unwrap()
-                    .join()
-                    .unwrap()
-                {
-                    Ok(len) => {
-                        self.file_offset += len + 1;
-                        return core::task::Poll::Ready(Ok(len));
+                let (mut prev_buf, handle) = core::mem::take(&mut self.read_until_task).unwrap();
+
+                match handle.join().unwrap() {
+                    Ok((mut len, buf)) => {
+                        if !prev_buf.is_empty() {
+                            prev_buf.extend_from_slice(&buf[..(M - 1)]);
+
+                            if let Some(offset) =
+                                prev_buf.array_windows::<M>().position(|bytes| f(bytes))
+                            {
+                                self.file_offset -= offset as u64;
+                                len -= offset as u64;
+
+                                if ADVANCE_AFTER_PRED {
+                                    self.file_offset += M as u64;
+                                }
+                                self.buffer_offset = None;
+                                return core::task::Poll::Ready(Ok(len as u64));
+                            }
+                        }
+
+                        if let Some(out_pos) = buf.array_windows::<M>().position(|bytes| f(bytes)) {
+                            let mut pos = out_pos;
+                            if ADVANCE_AFTER_PRED {
+                                pos += M;
+                            }
+
+                            self.buffer_offset = Some(pos);
+                            self.buffer = buf;
+
+                            return core::task::Poll::Ready(Ok(len + out_pos as u64));
+                        }
+
+                        len += buf.len() as u64;
+                        self.file_offset += buf.len() as u64;
+
+                        let withstanding = buf[((buf.len() + 1) - M)..].to_owned();
+
+                        self.read_until_task(cx, len, withstanding);
+                        return core::task::Poll::Pending;
                     }
                     Err(e) => return core::task::Poll::Ready(Err(e)),
                 }
             }
 
             let this = &mut *self;
+            let mut len = 0;
             if let Some(offset) = this.buffer_offset.as_mut() {
                 let bytes = &this.buffer[*offset..];
 
-                if let Some(pos) = bytes.iter().position(|&byte| byte == b'\0') {
-                    *offset += pos + 1;
-                    return core::task::Poll::Ready(Ok(pos as u64));
-                }
-            }
-
-            if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
-                self.file_offset += offset as u64;
-            }
-
-            let remaining = PollReader::remaining_size(&*self);
-            let file_offset = self.file_offset;
-            let fd = self.fd.clone();
-            let waker = cx.waker().clone();
-            let tasks_finished = self.tasks_finished.clone();
-            self.cstr_task = Some(std::thread::spawn(move || {
-                let mut remaining = remaining;
-                let mut file_offset = file_offset;
-                let mut bytes = [0; N];
-                let mut len = 0;
-                loop {
-                    let read_buf = &mut bytes[..core::cmp::min(remaining as usize, N)];
-
-                    use std::os::unix::fs::FileExt;
-                    fd.read_exact_at(read_buf, file_offset)?;
-
-                    if let Some(pos) = read_buf.iter().position(|&byte| byte == b'\0') {
-                        tasks_finished
-                            .fetch_or(Self::CSTR_TASK, std::sync::atomic::Ordering::SeqCst);
-                        waker.wake_by_ref();
-                        return Ok(len + pos as u64);
+                if let Some(out_pos) = bytes.array_windows().position(f) {
+                    let mut pos = out_pos;
+                    if ADVANCE_AFTER_PRED {
+                        pos += M;
                     }
-                    len += N as u64;
-                    file_offset += N as u64;
-                    remaining = remaining.saturating_sub(N as u64);
+                    *offset += pos;
+                    return core::task::Poll::Ready(Ok(out_pos as u64));
                 }
-            }));
+                len = bytes.len() as u64;
+            }
+
+            let mut withstanding = vec![];
+            if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
+                withstanding = self.buffer[core::cmp::max((N + 1) - M, offset)..].to_owned();
+                self.file_offset += N as u64;
+            }
+
+            self.read_until_task(cx, len, withstanding);
             core::task::Poll::Pending
         }
 
@@ -994,63 +1128,109 @@ mod file_backed {
             core::task::Poll::Ready(Ok(()))
         }
 
-        fn poll_read_cstr_with_hash<H: crate::Hasher>(
+        fn poll_read_until_with_hash<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            H: crate::Hasher,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
             mut self: core::pin::Pin<&mut Self>,
             cx: &mut core::task::Context<'_>,
+            mut f: F,
             hasher: &mut H,
         ) -> core::task::Poll<Result<u64, IoError>> {
-            if self.cstr_hash_task.is_some() {
+            if self.read_until_task.is_some() {
                 if self
                     .tasks_finished
                     .load(std::sync::atomic::Ordering::SeqCst)
-                    & Self::HASH_CSTR_TASK
+                    & Self::READ_UNTIL_TASK
                     == 0
                 {
                     return core::task::Poll::Pending;
                 }
+
                 // clear bit
                 self.tasks_finished
-                    .fetch_and(!Self::HASH_CSTR_TASK, std::sync::atomic::Ordering::SeqCst);
+                    .fetch_and(!Self::READ_UNTIL_TASK, std::sync::atomic::Ordering::SeqCst);
 
-                return match core::mem::take(&mut self.cstr_hash_task)
-                    .unwrap()
-                    .join()
-                    .unwrap()
-                {
-                    Ok((offset, found, bytes)) => {
-                        if let Some(max_len) = found {
-                            self.buffer = bytes;
-                            self.buffer_offset = Some(max_len);
-                            self.file_offset += offset + 1;
-                            hasher.hash(&bytes[..max_len]);
-                            hasher.hash(&[0]);
-                            core::task::Poll::Ready(Ok(offset + 1))
-                        } else {
-                            hasher.hash(&bytes);
-                            self.read_cstr_with_hash_task(cx, offset);
-                            core::task::Poll::Pending
+                let (mut prev_buf, handle) = core::mem::take(&mut self.read_until_task).unwrap();
+
+                match handle.join().unwrap() {
+                    Ok((mut len, buf)) => {
+                        if !prev_buf.is_empty() {
+                            prev_buf.extend_from_slice(&buf[..(M - 1)]);
+
+                            if let Some(offset) =
+                                prev_buf.array_windows::<M>().position(|bytes| f(bytes))
+                            {
+                                let mut hash_pos = offset;
+                                self.file_offset -= offset as u64;
+                                len -= offset as u64;
+
+                                if ADVANCE_AFTER_PRED {
+                                    self.file_offset += M as u64;
+                                    hash_pos += M;
+                                }
+                                hasher.hash(&prev_buf[..hash_pos]);
+                                self.buffer_offset = None;
+                                return core::task::Poll::Ready(Ok(len as u64));
+                            }
                         }
+
+                        self.buffer = buf;
+
+                        if let Some(out_pos) =
+                            self.buffer.array_windows::<M>().position(|bytes| f(bytes))
+                        {
+                            let mut pos = out_pos;
+                            if ADVANCE_AFTER_PRED {
+                                pos += M;
+                            }
+                            hasher.hash(&self.buffer[..pos]);
+
+                            self.buffer_offset = Some(pos);
+                            self.buffer = buf;
+
+                            return core::task::Poll::Ready(Ok(len + out_pos as u64));
+                        }
+
+                        len += self.buffer.len() as u64;
+                        self.file_offset += self.buffer.len() as u64;
+
+                        hasher.hash(&self.buffer[..((self.buffer.len() + 1) - M)]);
+                        let withstanding = self.buffer[((self.buffer.len() + 1) - M)..].to_owned();
+
+                        self.read_until_task(cx, len, withstanding);
+                        return core::task::Poll::Pending;
                     }
-                    Err(e) => core::task::Poll::Ready(Err(e)),
-                };
-            }
-
-            let this = &mut *self;
-            if let Some(offset) = this.buffer_offset.as_mut() {
-                let bytes = &this.buffer[*offset..];
-
-                if let Some(pos) = bytes.iter().position(|&byte| byte == b'\0') {
-                    hasher.hash(&bytes[..pos + 1]);
-                    *offset += pos + 1;
-                    return core::task::Poll::Ready(Ok(pos as u64));
+                    Err(e) => return core::task::Poll::Ready(Err(e)),
                 }
             }
 
-            if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
-                self.file_offset += offset as u64;
+            let this = &mut *self;
+            let mut len = 0;
+            if let Some(offset) = this.buffer_offset.as_mut() {
+                let bytes = &this.buffer[*offset..];
+
+                if let Some(out_pos) = bytes.array_windows().position(f) {
+                    let mut pos = out_pos;
+                    if ADVANCE_AFTER_PRED {
+                        pos += M;
+                    }
+                    hasher.hash(&this.buffer[*offset..*offset + pos]);
+                    *offset += pos;
+                    return core::task::Poll::Ready(Ok(out_pos as u64));
+                }
+                len = bytes.len() as u64;
             }
 
-            self.read_cstr_with_hash_task(cx, 0);
+            let mut withstanding = vec![];
+            if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
+                withstanding = self.buffer[core::cmp::max((N + 1) - M, offset)..].to_owned();
+                self.file_offset += N as u64;
+            }
+
+            self.read_until_task(cx, len, withstanding);
             core::task::Poll::Pending
         }
 
@@ -1168,8 +1348,13 @@ mod file_backed {
             )));
         }
 
-        fn read_cstr_with_hash_task(&mut self, cx: &mut core::task::Context<'_>, offset: u64) {
-            let file_offset = self.file_offset + offset;
+        fn read_until_task(
+            &mut self,
+            cx: &mut core::task::Context<'_>,
+            offset: u64,
+            withstanding: Vec<u8>,
+        ) {
+            let file_offset = self.file_offset;
 
             let fd = self.fd.clone();
             let waker = cx.waker().clone();
@@ -1177,26 +1362,24 @@ mod file_backed {
 
             let remaining = self.file_len.checked_sub(file_offset).unwrap_or_default();
 
-            self.cstr_hash_task = Some(std::thread::spawn(move || {
-                let fd = fd.borrow();
-                let mut bytes = [0; N];
+            self.read_until_task = Some((
+                withstanding,
+                std::thread::spawn(move || {
+                    let fd = fd.borrow();
+                    let mut bytes = [0; N];
 
-                let read_buf = &mut bytes[..core::cmp::min(remaining as usize, N)];
+                    let read_buf = &mut bytes[..core::cmp::min(remaining as usize, N)];
 
-                use std::os::unix::fs::FileExt;
-                fd.read_exact_at(read_buf, file_offset)?;
+                    use std::os::unix::fs::FileExt;
+                    fd.read_exact_at(read_buf, file_offset)?;
 
-                tasks_finished.fetch_or(Self::HASH_CSTR_TASK, std::sync::atomic::Ordering::SeqCst);
-                waker.wake_by_ref();
+                    tasks_finished
+                        .fetch_or(Self::READ_UNTIL_TASK, std::sync::atomic::Ordering::SeqCst);
+                    waker.wake_by_ref();
 
-                Ok(
-                    if let Some(pos) = read_buf.iter().position(|&byte| byte == b'\0') {
-                        (file_offset + (pos as u64), Some(pos), bytes)
-                    } else {
-                        (file_offset + (N as u64), None, bytes)
-                    },
-                )
-            }));
+                    Ok((offset, bytes))
+                }),
+            ));
         }
     }
 }

@@ -45,10 +45,6 @@ mod backtrack_reader {
             self.reader.read(bytes)
         }
 
-        fn read_cstr(&mut self) -> Result<O, IoError> {
-            self.reader.read_cstr()
-        }
-
         fn seek(&mut self, amt: O) -> Result<(), IoError> {
             self.reader.seek(amt)
         }
@@ -84,8 +80,29 @@ mod backtrack_reader {
         ) -> Result<(), IoError> {
             self.reader.seek_with_hash(amt, hasher)
         }
-        fn read_cstr_with_hash<H: crate::Hasher>(&mut self, hasher: &mut H) -> Result<O, IoError> {
-            self.reader.read_cstr_with_hash(hasher)
+
+        fn read_until<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            &mut self,
+            f: F,
+        ) -> Result<O, IoError> {
+            self.reader.read_until::<_, _, ADVANCE_AFTER_PRED>(f)
+        }
+        fn read_until_with_hash<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            H: crate::Hasher,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            &mut self,
+            f: F,
+            hasher: &mut H,
+        ) -> Result<O, IoError> {
+            self.reader
+                .read_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(f, hasher)
         }
     }
 
@@ -100,11 +117,16 @@ mod backtrack_reader {
             Pin::new(&mut self.reader).poll_read(cx, buf)
         }
 
-        fn poll_read_cstr(
+        fn poll_read_until<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
             mut self: Pin<&mut Self>,
             cx: &mut Context<'_>,
+            f: F,
         ) -> Poll<Result<O, IoError>> {
-            Pin::new(&mut self.reader).poll_read_cstr(cx)
+            Pin::new(&mut self.reader).poll_read_until::<_, _, ADVANCE_AFTER_PRED>(cx, f)
         }
 
         fn seek_start(
@@ -130,12 +152,20 @@ mod backtrack_reader {
         ) -> Poll<Result<(), IoError>> {
             Pin::new(&mut self.reader).poll_read_with_hash(cx, buf, hasher)
         }
-        fn poll_read_cstr_with_hash<H: crate::Hasher>(
+
+        fn poll_read_until_with_hash<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            H: crate::Hasher,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
             mut self: Pin<&mut Self>,
             cx: &mut Context<'_>,
+            f: F,
             hasher: &mut H,
         ) -> Poll<Result<O, IoError>> {
-            Pin::new(&mut self.reader).poll_read_cstr_with_hash(cx, hasher)
+            Pin::new(&mut self.reader)
+                .poll_read_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(cx, f, hasher)
         }
         fn seek_start_with_hash<H: crate::Hasher>(
             mut self: Pin<&mut Self>,
@@ -232,15 +262,6 @@ mod trailing_reader {
             Ok(())
         }
 
-        fn read_cstr(&mut self) -> Result<O, IoError> {
-            let remaining = self.remaining_size();
-            let len = self.reader.read_cstr()?;
-            if len > remaining {
-                return Err(IoError::UnexpectedEndOfData);
-            }
-            Ok(len)
-        }
-
         fn seek(&mut self, amt: O) -> Result<(), IoError> {
             if amt > self.remaining_size() {
                 return Err(IoError::UnexpectedEndOfData);
@@ -295,9 +316,38 @@ mod trailing_reader {
             }
             self.reader.seek_with_hash(amt, hasher)
         }
-        fn read_cstr_with_hash<H: crate::Hasher>(&mut self, hasher: &mut H) -> Result<O, IoError> {
+
+        fn read_until<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            &mut self,
+            f: F,
+        ) -> Result<O, IoError> {
             let remaining = self.remaining_size();
-            let len = self.reader.read_cstr_with_hash(hasher)?;
+            let len = self.reader.read_until::<_, _, ADVANCE_AFTER_PRED>(f)?;
+
+            if len > remaining {
+                return Err(IoError::UnexpectedEndOfData);
+            }
+            Ok(len)
+        }
+        fn read_until_with_hash<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            H: crate::Hasher,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            &mut self,
+            f: F,
+            hasher: &mut H,
+        ) -> Result<O, IoError> {
+            let remaining = self.remaining_size();
+            let len = self
+                .reader
+                .read_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(f, hasher)?;
+
             if len > remaining {
                 return Err(IoError::UnexpectedEndOfData);
             }
@@ -325,16 +375,29 @@ mod trailing_reader {
             Pin::new(&mut self.reader).poll_read(cx, buf)
         }
 
-        fn poll_read_cstr(
+        fn poll_read_until<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
             mut self: Pin<&mut Self>,
             cx: &mut Context<'_>,
+            f: F,
         ) -> Poll<Result<O, IoError>> {
-            let remaining = self.remaining_size();
-            let len = core::task::ready!(Pin::new(&mut self.reader).poll_read_cstr(cx))?;
+            // let remaining = self.remaining_size();
+            let len = core::task::ready!(
+                Pin::new(&mut self.reader).poll_read_until::<_, _, ADVANCE_AFTER_PRED>(cx, f)
+            )?;
 
+            // FIXME: for any checked async read with multiple await points
+            // ex read_until, any hash fn, etc. the stored remaining lenght will not be valid
+            // since the remaining length is gotten every time (e.g its not held across await points)
+            // it would need to be stored in the state of the reader to be able to properly work
+            /*
             if len > remaining {
                 return Poll::Ready(Err(IoError::UnexpectedEndOfData));
             }
+            */
             Poll::Ready(Ok(len))
         }
 
@@ -375,14 +438,21 @@ mod trailing_reader {
 
             Pin::new(&mut self.reader).poll_read_with_hash(cx, buf, hasher)
         }
-        fn poll_read_cstr_with_hash<H: crate::Hasher>(
+        fn poll_read_until_with_hash<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            H: crate::Hasher,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
             mut self: Pin<&mut Self>,
             cx: &mut Context<'_>,
+            f: F,
             hasher: &mut H,
         ) -> Poll<Result<O, IoError>> {
             let remaining = self.remaining_size();
             let len = core::task::ready!(
-                Pin::new(&mut self.reader).poll_read_cstr_with_hash(cx, hasher)
+                Pin::new(&mut self.reader)
+                    .poll_read_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(cx, f, hasher)
             )?;
 
             if len > remaining {
@@ -491,10 +561,6 @@ mod error_detection_reader {
             self.reader.read_with_hash(bytes, &mut self.hasher)
         }
 
-        fn read_cstr(&mut self) -> Result<O, IoError> {
-            self.reader.read_cstr_with_hash(&mut self.hasher)
-        }
-
         fn seek(&mut self, amt: O) -> Result<(), IoError> {
             self.reader.seek_with_hash(amt, &mut self.hasher)
         }
@@ -528,9 +594,31 @@ mod error_detection_reader {
             let mut combined = CombinedHasher::combine_hashes(&mut self.hasher, hash);
             self.reader.seek_with_hash(amt, &mut combined)
         }
-        fn read_cstr_with_hash<H2: crate::Hasher>(&mut self, hash: &mut H2) -> Result<O, IoError> {
-            let mut combined = CombinedHasher::combine_hashes(&mut self.hasher, hash);
-            self.reader.read_cstr_with_hash(&mut combined)
+
+        fn read_until<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            &mut self,
+            f: F,
+        ) -> Result<O, IoError> {
+            self.reader
+                .read_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(f, &mut self.hasher)
+        }
+        fn read_until_with_hash<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            H2: crate::Hasher,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            &mut self,
+            f: F,
+            hasher: &mut H2,
+        ) -> Result<O, IoError> {
+            let mut combined = CombinedHasher::combine_hashes(&mut self.hasher, hasher);
+            self.reader
+                .read_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(f, &mut combined)
         }
     }
 
@@ -547,13 +635,22 @@ mod error_detection_reader {
             Pin::new(reader).poll_read_with_hash(cx, buf, &mut hasher)
         }
 
-        fn poll_read_cstr(
+        fn poll_read_until<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
             mut self: Pin<&mut Self>,
             cx: &mut Context<'_>,
+            f: F,
         ) -> Poll<Result<O, IoError>> {
             let Self { reader, hasher } = &mut *self;
             let mut hasher = hasher;
-            Pin::new(reader).poll_read_cstr_with_hash(cx, &mut hasher)
+            Pin::new(reader).poll_read_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(
+                cx,
+                f,
+                &mut hasher,
+            )
         }
 
         fn seek_start(
@@ -586,15 +683,25 @@ mod error_detection_reader {
             let mut combined = CombinedHasher::combine_hashes(&mut hasher, hash);
             Pin::new(reader).poll_read_with_hash(cx, buf, &mut combined)
         }
-        fn poll_read_cstr_with_hash<H2: crate::Hasher>(
+        fn poll_read_until_with_hash<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            H2: crate::Hasher,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
             mut self: Pin<&mut Self>,
             cx: &mut Context<'_>,
+            f: F,
             hash: &mut H2,
         ) -> Poll<Result<O, IoError>> {
             let Self { reader, hasher } = &mut *self;
             let mut hasher = hasher;
             let mut combined = CombinedHasher::combine_hashes(&mut hasher, hash);
-            Pin::new(reader).poll_read_cstr_with_hash(cx, &mut combined)
+            Pin::new(reader).poll_read_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(
+                cx,
+                f,
+                &mut combined,
+            )
         }
 
         fn seek_start_with_hash<H2: crate::Hasher>(

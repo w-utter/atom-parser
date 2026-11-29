@@ -14,7 +14,26 @@ pub trait PollReader<O: Offset> {
         buf: &mut [u8],
     ) -> Poll<Result<(), IoError>>;
 
-    fn poll_read_cstr(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<O, IoError>>;
+    fn poll_read_until<F: FnMut(&[u8; M]) -> bool, const M: usize, const ADVANCE_AFTER_PRED: bool>(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        f: F,
+    ) -> Poll<Result<O, IoError>>;
+    fn poll_read_until_with_hash<
+        F: FnMut(&[u8; M]) -> bool,
+        const M: usize,
+        H: crate::Hasher,
+        const ADVANCE_AFTER_PRED: bool,
+    >(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        f: F,
+        hasher: &mut H,
+    ) -> Poll<Result<O, IoError>>;
+
+    fn poll_read_cstr(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<O, IoError>> {
+        self.poll_read_until::<_, _, true>(cx, |[b]| *b == 0x0)
+    }
 
     fn seek_start(self: Pin<&mut Self>, cx: &mut Context<'_>, amt: O) -> Result<(), IoError>;
 
@@ -30,7 +49,9 @@ pub trait PollReader<O: Offset> {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         hasher: &mut H,
-    ) -> Poll<Result<O, IoError>>;
+    ) -> Poll<Result<O, IoError>> {
+        self.poll_read_until_with_hash::<_, _, _, true>(cx, |[b]| *b == 0x0, hasher)
+    }
 
     fn seek_start_with_hash<H: crate::Hasher>(
         self: Pin<&mut Self>,
@@ -88,6 +109,39 @@ impl<O: Offset + Unpin, R: PollReader<O> + Unpin, A: alloc::alloc::Allocator + U
             buffer,
         } = &mut *self;
         Pin::new(reader).poll_read_extent(extent, buffer, cx)
+    }
+}
+
+pub struct AsyncReadUntil<F, R, O, const M: usize, const ADVANCE_AFTER_PRED: bool> {
+    f: F,
+    pub reader: R,
+    _pd: core::marker::PhantomData<O>,
+}
+
+impl<F, R, O, const M: usize, const ADVANCE_AFTER_PRED: bool>
+    AsyncReadUntil<F, R, O, M, ADVANCE_AFTER_PRED>
+{
+    pub fn read_until(reader: R, f: F) -> Self {
+        Self {
+            f,
+            reader,
+            _pd: core::marker::PhantomData,
+        }
+    }
+}
+
+impl<
+    F: FnMut(&[u8; M]) -> bool + Unpin,
+    const M: usize,
+    const ADVANCE_AFTER_PRED: bool,
+    R: PollReader<O> + Unpin,
+    O: Offset + Unpin,
+> Future for AsyncReadUntil<F, R, O, M, ADVANCE_AFTER_PRED>
+{
+    type Output = Result<O, IoError>;
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let Self { f, reader, .. } = &mut *self;
+        Pin::new(reader).poll_read_until::<_, _, ADVANCE_AFTER_PRED>(cx, f)
     }
 }
 
@@ -174,8 +228,30 @@ impl<'a, O: Offset, R: Unpin + PollReader<O>> PollReader<O> for &'a mut R {
         Pin::new(&mut **self).poll_read(cx, buf)
     }
 
-    fn poll_read_cstr(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<O, IoError>> {
-        Pin::new(&mut **self).poll_read_cstr(cx)
+    fn poll_read_until<
+        F: FnMut(&[u8; M]) -> bool,
+        const M: usize,
+        const ADVANCE_AFTER_PRED: bool,
+    >(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        f: F,
+    ) -> Poll<Result<O, IoError>> {
+        Pin::new(&mut **self).poll_read_until::<_, _, ADVANCE_AFTER_PRED>(cx, f)
+    }
+    fn poll_read_until_with_hash<
+        F: FnMut(&[u8; M]) -> bool,
+        const M: usize,
+        H: crate::Hasher,
+        const ADVANCE_AFTER_PRED: bool,
+    >(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        f: F,
+        hasher: &mut H,
+    ) -> Poll<Result<O, IoError>> {
+        Pin::new(&mut **self)
+            .poll_read_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(cx, f, hasher)
     }
 
     fn seek_start(mut self: Pin<&mut Self>, cx: &mut Context<'_>, amt: O) -> Result<(), IoError> {
@@ -224,13 +300,6 @@ impl<'a, O: Offset, R: Unpin + PollReader<O>> PollReader<O> for &'a mut R {
     ) -> Poll<Result<(), IoError>> {
         Pin::new(&mut **self).poll_read_with_hash(cx, buf, hasher)
     }
-    fn poll_read_cstr_with_hash<H: crate::Hasher>(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        hasher: &mut H,
-    ) -> Poll<Result<O, IoError>> {
-        Pin::new(&mut **self).poll_read_cstr_with_hash(cx, hasher)
-    }
     fn seek_start_with_hash<H: crate::Hasher>(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -254,6 +323,17 @@ pub trait AsyncReader<O: Offset>: SwapOffsets<O> + PollReader<O> + Unpin + Sized
     }
     fn async_seek(&mut self, amt: O) -> AsyncSeek<O, &mut Self> {
         AsyncSeek::seek(self, amt)
+    }
+
+    fn async_read_until<
+        const M: usize,
+        F: FnMut(&[u8; M]) -> bool + Unpin,
+        const ADVANCE_AFTER_PREDICATE: bool,
+    >(
+        &mut self,
+        f: F,
+    ) -> AsyncReadUntil<F, &mut Self, O, M, ADVANCE_AFTER_PREDICATE> {
+        AsyncReadUntil::read_until(self, f)
     }
 
     // reads a cstr and returns its length (including nul)

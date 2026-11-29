@@ -427,28 +427,7 @@ impl AtomFieldKind {
             let _: syn::Token![enum] = input.parse()?;
             let tagged_name: syn::Ident = input.parse()?;
 
-            let f = || {
-                use syn::Meta;
-                match &atom_field_attr.meta {
-                    Meta::Path(_) => return Ok((false, None)),
-                    Meta::List(list) => {
-                        let parser = |input: syn::parse::ParseStream| {
-                            let fork = input.fork();
-                            if let Ok(path) = fork.parse::<syn::Path>() {
-                                if path.is_ident("skip_seek") {
-                                    let _: syn::Path = input.parse()?;
-                                    return Ok((true, None));
-                                }
-                            }
-                            Ok((false, Some(LenFromExpr::parse_from_syn(input)?)))
-                        };
-                        use syn::parse::Parser;
-                        parser.parse2(list.tokens.clone())
-                    }
-                    _ => panic!("unsupported kv meta"),
-                }
-            };
-            let (skip_seek, len_from_expr) = f()?;
+            let (specified_len, skip_seek) = SpecifiedLen::parse_from_attr(atom_field_attr)?;
 
             let children = input.parse::<ChildList>()?.inner;
             Self::Children {
@@ -457,7 +436,7 @@ impl AtomFieldKind {
                 kind: ChildrenKind::Tagged {
                     field_name,
                     tagged_name,
-                    len_from_expr,
+                    specified_len,
                     skip_seek,
                 },
             }
@@ -762,13 +741,13 @@ impl AtomField {
                     ChildrenKind::Tagged {
                         field_name,
                         tagged_name,
-                        len_from_expr,
+                        specified_len,
                         skip_seek,
                     },
                     _,
                 ) => {
                     let reader = reader_from_lengths(
-                        len_from_expr.as_ref(),
+                        specified_len.as_ref(),
                         payload_len,
                         true,
                         error_detection,
@@ -1614,7 +1593,7 @@ pub enum StructFieldAttr {
         // #[trailing_array(u8, 8)]
         // or
         // #[trailing_array(u32, some_other_field * 2)]
-        from_expr: Option<LenFromExpr>,
+        len: Option<SpecifiedLen>,
     },
     // declaration of a null terminated array
     //
@@ -1650,7 +1629,7 @@ pub enum StructFieldAttr {
         // #[payload(u8, 8)]
         // or
         // #[payload(u32, some_other_field * 2)]
-        from_expr: Option<LenFromExpr>,
+        len: Option<SpecifiedLen>,
     },
     // definition of a padded field,
     // e.g, a field which may have padding / data trailing it
@@ -1666,7 +1645,7 @@ pub enum StructFieldAttr {
         // #[padded(u8, 8)]
         // or
         // #[padded(u32, some_other_field * 2)]
-        from_expr: Option<LenFromExpr>,
+        len: Option<SpecifiedLen>,
     },
     // the field that identifies the version number
     //
@@ -1742,16 +1721,19 @@ impl StructFieldAttr {
             let length_ty = attr.parse_args::<syn::Type>()?;
             Self::PascalString { length_ty }
         } else if path.is_ident("trailing_array") {
-            let from_expr = LenFromExpr::parse_from_attr(attr)?;
-            Self::TrailingArray { from_expr }
+            let (len, skip_seek) = SpecifiedLen::parse_from_attr(attr)?;
+            assert!(!skip_seek, "skip seek is not supported for trailing_array");
+            Self::TrailingArray { len }
         } else if path.is_ident("null_terminated_array") {
             Self::NullTerminatedArray
         } else if path.is_ident("padded") {
-            let from_expr = LenFromExpr::parse_from_attr(attr)?;
-            Self::Padded { from_expr }
+            let (len, skip_seek) = SpecifiedLen::parse_from_attr(attr)?;
+            assert!(!skip_seek, "skip seek is not supported for padded");
+            Self::Padded { len }
         } else if path.is_ident("payload") {
-            let from_expr = LenFromExpr::parse_from_attr(attr)?;
-            Self::Payload { from_expr }
+            let (len, skip_seek) = SpecifiedLen::parse_from_attr(attr)?;
+            assert!(!skip_seek, "skip seek is not supported for payload");
+            Self::Payload { len }
         } else if path.is_ident("payload_length") {
             use syn::Meta;
             let (offset, padding) = match &attr.meta {
@@ -1857,14 +1839,27 @@ impl StructFieldAttr {
                     };
                 }
             }
-            Self::TrailingArray { from_expr } => {
-                if let Some(LenFromExpr { size_expr, .. }) = from_expr {
-                    quote! {
-                        let #name = {
-                            #format_reader
-                            #format_options
-                            ::#KRATE::trailing::Trailing::parse_from_len(#size_expr, reader, &opts)?
-                        };
+            Self::TrailingArray { len } => {
+                if let Some(specified_len ) = len {
+                    match specified_len {
+                        SpecifiedLen::FromExpr(LenFromExpr { size_expr, .. }) => {
+                            quote! {
+                                let #name = {
+                                    #format_reader
+                                    #format_options
+                                    ::#KRATE::trailing::Trailing::parse_from_len(#size_expr, reader, &opts)?
+                                };
+                            }
+                        }
+                        SpecifiedLen::FromPredicate(LenFromPredicate { predicate_fn, advance_after_predicate, .. }) => {
+                            quote! {
+                                let #name = {
+                                    #format_reader
+                                    #format_options
+                                    ::#KRATE::trailing::Trailing::parse_from_len::<_, _, _, _, #advance_after_predicate>(reader, &opts, #predicate_fn)?
+                                };
+                            }
+                        }
                     }
                 } else if let Some(payload_len) = payload_len {
                     let len = payload_len.as_parsed_length();
@@ -1904,14 +1899,27 @@ impl StructFieldAttr {
                     };
                 }
             }
-            Self::Payload { from_expr } => {
-                if let Some(LenFromExpr { size_expr, .. }) = from_expr {
-                    quote! {
-                        let #name = {
-                            #format_reader
-                            #format_options
-                            ::#KRATE::payload::Payload::parse_from_len(#size_expr, reader, &opts)?
-                        };
+            Self::Payload { len } => {
+                if let Some(specified_len ) = len {
+                    match specified_len {
+                        SpecifiedLen::FromExpr(LenFromExpr { size_expr, .. }) => {
+                            quote! {
+                                let #name = {
+                                    #format_reader
+                                    #format_options
+                                    ::#KRATE::payload::Payload::parse_from_len(#size_expr, reader, &opts)?
+                                };
+                            }
+                        }
+                        SpecifiedLen::FromPredicate(LenFromPredicate { predicate_fn, advance_after_predicate, .. }) => {
+                            quote! {
+                                let #name = {
+                                    #format_reader
+                                    #format_options
+                                    ::#KRATE::payload::Payload::parse_from_predicate::<_, _, _, _, #advance_after_predicate>(reader, &opts, #predicate_fn)?
+                                };
+                            }
+                        }
                     }
                 } else if let Some(payload_len) = payload_len {
                     let len = payload_len.as_parsed_length();
@@ -1933,14 +1941,27 @@ impl StructFieldAttr {
                     }
                 }
             }
-            Self::Padded { from_expr } => {
-                if let Some(LenFromExpr { size_expr, ty: size_ty }) = from_expr {
-                    quote! {
-                        let #name = {
-                            #format_reader
-                            #format_options
-                            ::#KRATE::padded::Padded::<__Offset, #size_ty, #ty>::parse_from_len(#size_expr, reader, &opts)?
-                        };
+            Self::Padded { len } => {
+                if let Some(specified_len) = len {
+                    match specified_len {
+                        SpecifiedLen::FromExpr(LenFromExpr { size_expr, ty: size_ty }) => {
+                            quote! {
+                                let #name = {
+                                    #format_reader
+                                    #format_options
+                                    ::#KRATE::padded::Padded::<__Offset, #size_ty, #ty>::parse_from_len(#size_expr, reader, &opts)?
+                                };
+                            }
+                        }
+                        SpecifiedLen::FromPredicate(LenFromPredicate { predicate_fn, advance_after_predicate, .. }) => {
+                            quote! {
+                                let #name = {
+                                    #format_reader
+                                    #format_options
+                                    ::#KRATE::padded::Padded::<__Offset, __Offset, #ty>::parse_from_predicate::<_, _, _, _, #advance_after_predicate>(reader, &opts, #predicate_fn)?
+                                };
+                            }
+                        }
                     }
                 } else if let Some(payload_len) = payload_len {
                     let len = payload_len.as_parsed_length();
@@ -2065,10 +2086,19 @@ impl StructFieldAttr {
                     pub #name: ::#KRATE::array::NullTerminated<__Offset, #ty>
                 }
             }
-            Self::TrailingArray { from_expr } => {
-                if let Some(LenFromExpr { ty: len_ty, .. }) = from_expr {
-                    quote! {
-                        pub #name: ::#KRATE::trailing::Trailing<__Offset, #ty, #len_ty>
+            Self::TrailingArray { len } => {
+                if let Some(specified_len) = len {
+                    match specified_len {
+                        SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
+                            quote! {
+                                pub #name: ::#KRATE::trailing::Trailing<__Offset, #ty, #len_ty>
+                            }
+                        }
+                        SpecifiedLen::FromPredicate(_) => {
+                            quote! {
+                                pub #name: ::#KRATE::trailing::Trailing<__Offset, #ty>
+                            }
+                        }
                     }
                 } else if let Some(PayloadLength { ty: len_ty, .. }) = payload_len {
                     quote! {
@@ -2080,10 +2110,19 @@ impl StructFieldAttr {
                     }
                 }
             }
-            Self::Payload { from_expr } => {
-                if let Some(LenFromExpr { ty: len_ty, .. }) = from_expr {
-                    quote! {
-                        pub #name: ::#KRATE::payload::Payload<__Offset, #len_ty>
+            Self::Payload { len } => {
+                if let Some(specified_len) = len {
+                    match specified_len {
+                        SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
+                            quote! {
+                                pub #name: ::#KRATE::payload::Payload<__Offset, #len_ty>
+                            }
+                        }
+                        SpecifiedLen::FromPredicate(_) => {
+                            quote! {
+                                pub #name: ::#KRATE::payload::Payload<__Offset>
+                            }
+                        }
                     }
                 } else if let Some(PayloadLength { ty: len_ty, .. }) = payload_len {
                     quote! {
@@ -2277,7 +2316,7 @@ pub fn format_parse_impl(
 pub enum ChildrenKind {
     Atom,
     Tagged {
-        len_from_expr: Option<LenFromExpr>,
+        specified_len: Option<SpecifiedLen>,
         field_name: syn::Ident,
         tagged_name: syn::Ident,
         skip_seek: bool,
@@ -2506,7 +2545,7 @@ impl PayloadLength {
 // for fields that use different readers in their sms
 // based on whether or not length is present (e.g Tagged)
 fn reader_from_lengths(
-    len_from_expr: Option<&LenFromExpr>,
+    len_from_expr: Option<&SpecifiedLen>,
     payload_len: Option<&PayloadLength>,
     sync: bool,
     error_detection: Option<&ErrorDetection>,
@@ -2515,11 +2554,12 @@ fn reader_from_lengths(
     use quote::quote;
     if len_from_expr.is_some() || payload_len.is_some() {
         let len = match (len_from_expr, payload_len) {
-            (Some(LenFromExpr { size_expr, .. }), _) => {
+            (Some(SpecifiedLen::FromExpr(LenFromExpr { size_expr, .. })), _) => {
                 quote! {
                     (#size_expr)
                 }
             }
+            (Some(SpecifiedLen::FromPredicate(_)), _) => return quote!(reader),
             (_, Some(payload_len)) => payload_len.as_parsed_length(),
             _ => unreachable!(),
         };
@@ -2558,26 +2598,90 @@ fn reader_from_lengths(
 }
 
 #[derive(Clone, Debug)]
+pub enum SpecifiedLen {
+    FromPredicate(LenFromPredicate),
+    FromExpr(LenFromExpr),
+}
+
+impl SpecifiedLen {
+    fn parse_from_attr(attr: &syn::Attribute) -> syn::Result<(Option<Self>, bool)> {
+        use syn::Meta;
+        let (kind, skip_seek) = match &attr.meta {
+            Meta::Path(_) => (None, false),
+            Meta::List(list) => {
+                let parser = |input: syn::parse::ParseStream| {
+                    let fork = input.fork();
+                    let name: syn::Path = fork.parse()?;
+
+                    Ok(if name.is_ident("skip_seek") {
+                        let _: syn::Ident = input.parse()?;
+                        (None, true)
+                    } else if name.is_ident("until") {
+                        (
+                            Some(Self::FromPredicate(LenFromPredicate::parse_from_syn(
+                                input,
+                            )?)),
+                            false,
+                        )
+                    } else {
+                        (
+                            Some(Self::FromExpr(LenFromExpr::parse_from_syn(input)?)),
+                            false,
+                        )
+                    })
+                };
+                use syn::parse::Parser;
+                parser.parse2(list.tokens.clone())?
+            }
+            Meta::NameValue(_) => panic!("name-value pair for conditional is not supported"),
+        };
+        Ok((kind, skip_seek))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LenFromPredicate {
+    predicate_fn: syn::Expr,
+    advance_after_predicate: syn::LitBool,
+    window_size: syn::LitInt,
+}
+
+impl LenFromPredicate {
+    fn parse_from_syn(input: syn::parse::ParseStream) -> syn::Result<Self> {
+        let until: syn::Ident = input.parse()?;
+        assert_eq!(until, "until");
+        let _: syn::Token![=] = input.parse()?;
+        let predicate_fn = input.parse()?;
+        let _: syn::Token![,] = input.parse()?;
+        let advance_after_predicate: syn::Ident = input.parse()?;
+        assert_eq!(advance_after_predicate, "advance_after_predicate");
+        let _: syn::Token![=] = input.parse()?;
+        let advance_after_predicate = input.parse()?;
+        let _: syn::Token![,] = input.parse()?;
+        let window_size: syn::Ident = input.parse()?;
+        assert_eq!(window_size, "window_size");
+        let _: syn::Token![=] = input.parse()?;
+        let window_size = input.parse()?;
+
+        Ok(Self {
+            predicate_fn,
+            advance_after_predicate,
+            window_size,
+        })
+    }
+
+    fn format_predicate_fn_ty(window_size: &syn::LitInt) -> proc_macro2::TokenStream {
+        quote::quote!(fn(&[u8; #window_size]) -> bool)
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct LenFromExpr {
     ty: syn::Type,
     size_expr: syn::Expr,
 }
 
 impl LenFromExpr {
-    fn parse_from_attr(attr: &syn::Attribute) -> syn::Result<Option<LenFromExpr>> {
-        use syn::Meta;
-        let from_expr = match &attr.meta {
-            Meta::Path(_) => None,
-            Meta::List(list) => {
-                let parser = Self::parse_from_syn;
-                use syn::parse::Parser;
-                Some(parser.parse2(list.tokens.clone())?)
-            }
-            Meta::NameValue(_) => panic!("name-value pair for conditional is not supported"),
-        };
-        Ok(from_expr)
-    }
-
     fn parse_from_syn(input: syn::parse::ParseStream) -> syn::Result<Self> {
         let ty = input.parse()?;
         let _: syn::Token![,] = input.parse()?;
@@ -2588,16 +2692,16 @@ impl LenFromExpr {
 
 pub enum FieldKind<'a> {
     PayloadLength,
-    Payload(Option<&'a LenFromExpr>),
-    Trailing(Option<&'a LenFromExpr>),
-    Padded(Option<&'a LenFromExpr>),
+    Payload(Option<&'a SpecifiedLen>),
+    Trailing(Option<&'a SpecifiedLen>),
+    Padded(Option<&'a SpecifiedLen>),
     Reserved,
     Expected(&'a syn::Expr),
     Regular,
     Conditional(&'a Conditionals),
     Condition,
     Tag,
-    Tagged(Option<&'a LenFromExpr>, &'a [Child], &'a syn::Ident),
+    Tagged(Option<&'a SpecifiedLen>, &'a [Child], &'a syn::Ident),
     ErrorDetection,
 }
 
@@ -2629,9 +2733,22 @@ impl FieldKind<'_> {
         let reader_transition = error_detection_reader.unwrap_or(&default_reader);
 
         match self {
-            Self::Trailing(expr_len) => {
-                if let Some(LenFromExpr { size_expr, .. }) = expr_len {
-                    quote!(::#KRATE::trailing::Trailing::create_fut_from_len(#size_expr, #reader_transition, #options_transition))
+            Self::Trailing(len) => {
+                if let Some(specified_len) = len {
+                    match specified_len {
+                        SpecifiedLen::FromExpr(LenFromExpr { size_expr, .. }) => {
+                            quote!(::#KRATE::trailing::Trailing::create_fut_from_len(#size_expr, #reader_transition, #options_transition))
+                        }
+                        SpecifiedLen::FromPredicate(LenFromPredicate {
+                            predicate_fn,
+                            window_size,
+                            advance_after_predicate,
+                        }) => {
+                            let predicate_fn_ty =
+                                LenFromPredicate::format_predicate_fn_ty(&window_size);
+                            quote!(::#KRATE::trailing::Trailing::create_fut_from_predicate::<_, _, #predicate_fn_ty, #window_size, #advance_after_predicate>(#reader_transition, #options_transition, #predicate_fn))
+                        }
+                    }
                 } else if let Some(payload_len) = payload_len {
                     let len = payload_len.as_parsed_length();
 
@@ -2640,9 +2757,22 @@ impl FieldKind<'_> {
                     quote!(::#KRATE::trailing::Trailing::create_fut(#reader_transition, #options_transition))
                 }
             }
-            Self::Payload(expr_len) => {
-                if let Some(LenFromExpr { size_expr, .. }) = expr_len {
-                    quote!(::#KRATE::payload::Payload::create_fut_from_len(#size_expr, #reader_transition, #options_transition))
+            Self::Payload(len) => {
+                if let Some(specified_len) = len {
+                    match specified_len {
+                        SpecifiedLen::FromExpr(LenFromExpr { size_expr, .. }) => {
+                            quote!(::#KRATE::payload::Payload::create_fut_from_len(#size_expr, #reader_transition, #options_transition))
+                        }
+                        SpecifiedLen::FromPredicate(LenFromPredicate {
+                            predicate_fn,
+                            window_size,
+                            advance_after_predicate,
+                        }) => {
+                            let predicate_fn_ty =
+                                LenFromPredicate::format_predicate_fn_ty(&window_size);
+                            quote!(::#KRATE::payload::Payload::create_fut_from_predicate::<_, _, #predicate_fn_ty, #window_size, #advance_after_predicate>(#reader_transition, #options_transition, #predicate_fn))
+                        }
+                    }
                 } else if let Some(payload_len) = payload_len {
                     let len = payload_len.as_parsed_length();
 
@@ -2651,9 +2781,22 @@ impl FieldKind<'_> {
                     quote!(::#KRATE::payload::Payload::create_fut(#reader_transition, #options_transition))
                 }
             }
-            Self::Padded(expr_len) => {
-                if let Some(LenFromExpr { size_expr, .. }) = expr_len {
-                    quote!(::#KRATE::padded::Padded::create_fut_from_len(#size_expr, #reader_transition, #options_transition))
+            Self::Padded(len) => {
+                if let Some(specified_len) = len {
+                    match specified_len {
+                        SpecifiedLen::FromExpr(LenFromExpr { size_expr, .. }) => {
+                            quote!(::#KRATE::padded::Padded::create_fut_from_len(#size_expr, #reader_transition, #options_transition))
+                        }
+                        SpecifiedLen::FromPredicate(LenFromPredicate {
+                            predicate_fn,
+                            window_size,
+                            advance_after_predicate,
+                        }) => {
+                            let predicate_fn_ty =
+                                LenFromPredicate::format_predicate_fn_ty(&window_size);
+                            quote!(::#KRATE::padded::Padded::create_fut_from_predicate::<_, _, #predicate_fn_ty, #window_size, #advance_after_predicate>(#reader_transition, #options_transition, #predicate_fn))
+                        }
+                    }
                 } else if let Some(payload_len) = payload_len {
                     let len = payload_len.as_parsed_length();
 
@@ -2850,8 +2993,8 @@ pub fn prepare_fields_for_statemachine<'a>(
                             };
                             (name, ty, FieldKind::Regular)
                         }
-                        ChildrenKind::Tagged { field_name, tagged_name, len_from_expr, .. } => {
-                            (field_name.clone(), quote!(#mod_name #tagged_name), FieldKind::Tagged(len_from_expr.as_ref(), children, tagged_name))
+                        ChildrenKind::Tagged { field_name, tagged_name, specified_len, .. } => {
+                            (field_name.clone(), quote!(#mod_name #tagged_name), FieldKind::Tagged(specified_len.as_ref(), children, tagged_name))
                         }
                     }
                 }
@@ -2885,22 +3028,29 @@ pub fn prepare_fields_for_statemachine<'a>(
 
                         (name, quote!(#ty), FieldKind::PayloadLength)
                     }
-                    StructFieldAttr::Payload { from_expr } => {
+                    StructFieldAttr::Payload { len } => {
                         let name = field.ident.clone().unwrap();
-                        let display_ty = if let Some(LenFromExpr { ty: len_ty, .. }) = from_expr {
-                            quote!(::#KRATE::payload::Payload<__Offset, #len_ty>)
+                        let display_ty = if let Some(specified_len) = len {
+                            match specified_len {
+                                SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
+                                    quote!(::#KRATE::payload::Payload<__Offset, #len_ty>)
+                                }
+                                SpecifiedLen::FromPredicate(_) => {
+                                    quote!(::#KRATE::payload::Payload<__Offset>)
+                                }
+                            }
                         } else if let Some(PayloadLength { ty: len_ty,  ..}) = payload_len {
                             quote!(::#KRATE::payload::Payload<__Offset, #len_ty>)
                         } else {
                             quote!(::#KRATE::payload::Payload)
                         };
-                        (name, display_ty, FieldKind::Payload(from_expr.as_ref()))
+                        (name, display_ty, FieldKind::Payload(len.as_ref()))
                     }
-                    StructFieldAttr::Padded { from_expr } => {
+                    StructFieldAttr::Padded { len } => {
                         let name = field.ident.clone().unwrap();
                         let ty = &field.ty;
-                        assert!(from_expr.is_some() || payload_len.is_some(), "padded field requires either a length specifier or a payload_len field");
-                        (name, quote!(#ty), FieldKind::Padded(from_expr.as_ref()))
+                        assert!(len.is_some() || payload_len.is_some(), "padded field requires either a length specifier or a payload_len field");
+                        (name, quote!(#ty), FieldKind::Padded(len.as_ref()))
                     }
                     StructFieldAttr::PascalString { length_ty } => {
                         let name = field.ident.clone().unwrap();
@@ -2949,17 +3099,24 @@ pub fn prepare_fields_for_statemachine<'a>(
                             FieldKind::Regular,
                         )
                     }
-                    StructFieldAttr::TrailingArray { from_expr } => {
+                    StructFieldAttr::TrailingArray { len } => {
                         let ty = &field.ty;
                         let name = field.ident.clone().unwrap();
-                        let display_ty = if let Some(LenFromExpr { ty: len_ty, .. }) = from_expr {
-                            quote!(::#KRATE::trailing::Trailing<__Offset, #ty, #len_ty>)
+                        let display_ty = if let Some(specified_len ) = len {
+                            match specified_len {
+                                SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
+                                    quote!(::#KRATE::trailing::Trailing<__Offset, #ty, #len_ty>)
+                                }
+                                SpecifiedLen::FromPredicate(_) => {
+                                    quote!(::#KRATE::trailing::Trailing<__Offset, #ty>)
+                                }
+                            }
                         } else if let Some(PayloadLength { ty: len_ty, ..}) = payload_len {
                             quote!(::#KRATE::trailing::Trailing<__Offset, #ty, #len_ty>)
                         } else {
                             quote!(::#KRATE::trailing::Trailing<__Offset, #ty>)
                         };
-                        (name, display_ty, FieldKind::Trailing(from_expr.as_ref()))
+                        (name, display_ty, FieldKind::Trailing(len.as_ref()))
                     }
                     StructFieldAttr::Condition => {
                         let name = field.ident.clone().unwrap();
@@ -3355,10 +3512,23 @@ pub fn format_statemachine_fields(
 
             (
                 match kind {
-                    FieldKind::Payload(expr_len) => {
+                    FieldKind::Payload(len) => {
                         ErrorDetection::format_with_reader_ty(reader_hash_ty, |reader_ty| {
-                            if let Some(LenFromExpr { ty: len_ty, .. }) = expr_len {
-                                quote!(#name: ::#KRATE::payload::PayloadParse<#options_ty, __Offset, #reader_ty, #len_ty>)
+                            if let Some(specified_len) = len {
+                                match specified_len {
+                                    SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
+                                        quote!(#name: ::#KRATE::payload::PayloadParse<#options_ty, __Offset, #reader_ty, #len_ty>)
+                                    }
+                                    SpecifiedLen::FromPredicate(LenFromPredicate {
+                                        advance_after_predicate,
+                                        window_size,
+                                        ..
+                                    }) => {
+                                        let fn_ty =
+                                            LenFromPredicate::format_predicate_fn_ty(&window_size);
+                                        quote!(#name: ::#KRATE::payload::PayloadPredicateParse<#options_ty, __Offset, #reader_ty, #fn_ty, #window_size, #advance_after_predicate>)
+                                    }
+                                }
                             } else if let Some(PayloadLength { ty: len, .. }) = payload_len.as_ref()
                             {
                                 quote!(#name: ::#KRATE::payload::PayloadParse<#options_ty, __Offset, #reader_ty, #len>)
@@ -3367,14 +3537,27 @@ pub fn format_statemachine_fields(
                             }
                         })
                     }
-                    FieldKind::Trailing(expr_len) => {
+                    FieldKind::Trailing(len) => {
                         let AtomFieldKind::Struct(field, _) = &fields[idx].kind else {
                             unreachable!();
                         };
                         let trailing_ty = &field.ty;
                         ErrorDetection::format_with_reader_ty(reader_hash_ty, |reader_ty| {
-                            if let Some(LenFromExpr { ty: len_ty, .. }) = expr_len {
-                                quote!(#name: ::#KRATE::trailing::TrailingParse<#options_ty, __Offset, #reader_ty, #trailing_ty, #len_ty>)
+                            if let Some(specified_len) = len {
+                                match specified_len {
+                                    SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
+                                        quote!(#name: ::#KRATE::trailing::TrailingParse<#options_ty, __Offset, #reader_ty, #trailing_ty, #len_ty>)
+                                    }
+                                    SpecifiedLen::FromPredicate(LenFromPredicate {
+                                        advance_after_predicate,
+                                        window_size,
+                                        ..
+                                    }) => {
+                                        let fn_ty =
+                                            LenFromPredicate::format_predicate_fn_ty(&window_size);
+                                        quote!(#name: ::#KRATE::trailing::TrailingPredicateParse<#options_ty, __Offset, #reader_ty, #fn_ty, #window_size, #advance_after_predicate>)
+                                    }
+                                }
                             } else if let Some(PayloadLength { ty: len, .. }) = payload_len.as_ref()
                             {
                                 quote!(#name: ::#KRATE::trailing::TrailingParse<#options_ty, __Offset, #reader_ty, #trailing_ty, #len>)
@@ -3383,17 +3566,37 @@ pub fn format_statemachine_fields(
                             }
                         })
                     }
-                    FieldKind::Padded(expr_len) => {
-                        let len_ty = match (expr_len, payload_len.as_ref()) {
-                            (Some(LenFromExpr { ty: len_ty, .. }), _) => len_ty,
-                            (_, Some(PayloadLength { ty: len_ty, .. })) => len_ty,
-                            _ => unreachable!(),
-                        };
+                    FieldKind::Padded(len) => {
+                        if let Some(SpecifiedLen::FromPredicate(LenFromPredicate {
+                            advance_after_predicate,
+                            window_size,
+                            ..
+                        })) = len
+                        {
+                            let predicate_fn_ty =
+                                LenFromPredicate::format_predicate_fn_ty(&window_size);
+                            ErrorDetection::format_with_reader_ty(
+                                reader_hash_ty,
+                                |reader_ty| quote!(#name: ::#KRATE::padded::PaddedPredicateParse<#options_ty, __Offset, #reader_ty, #ty, #predicate_fn_ty, #window_size, #advance_after_predicate>),
+                            )
+                        } else {
+                            let len_ty = match (len, payload_len.as_ref()) {
+                                (
+                                    Some(SpecifiedLen::FromExpr(LenFromExpr {
+                                        ty: len_ty, ..
+                                    })),
+                                    _,
+                                ) => len_ty,
+                                (Some(SpecifiedLen::FromPredicate(_)), _) => unreachable!(),
+                                (_, Some(PayloadLength { ty: len_ty, .. })) => len_ty,
+                                _ => unreachable!(),
+                            };
 
-                        ErrorDetection::format_with_reader_ty(
-                            reader_hash_ty,
-                            |reader_ty| quote!(#name: ::#KRATE::padded::AsyncPaddedParse<#options_ty, __Offset, #reader_ty, #len_ty, #ty>),
-                        )
+                            ErrorDetection::format_with_reader_ty(
+                                reader_hash_ty,
+                                |reader_ty| quote!(#name: ::#KRATE::padded::AsyncPaddedParse<#options_ty, __Offset, #reader_ty, #len_ty, #ty>),
+                            )
+                        }
                     }
                     FieldKind::Tagged(expr_len, _, tagged_name) => {
                         let async_name = quote::format_ident!("Async{tagged_name}Parse");

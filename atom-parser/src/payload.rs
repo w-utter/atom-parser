@@ -27,6 +27,22 @@ impl<O: Offset> Payload<O> {
         reader.seek(size)?;
         Ok(Self { offset, size })
     }
+
+    pub fn parse_from_predicate<
+        T: Reader<O>,
+        P: Options,
+        const M: usize,
+        F: FnMut(&[u8; M]) -> bool,
+        const ADVANCE_AFTER_PREDICATE: bool,
+    >(
+        reader: &mut T,
+        _: P,
+        f: F,
+    ) -> Result<Self, ParseError> {
+        let offset = reader.offset();
+        let size = reader.read_until::<_, _, ADVANCE_AFTER_PREDICATE>(f)?;
+        Ok(Self { size, offset })
+    }
 }
 
 impl<O: Offset + core::convert::TryFrom<S>, S: Copy> Payload<O, S> {
@@ -42,6 +58,58 @@ impl<O: Offset + core::convert::TryFrom<S>, S: Copy> Payload<O, S> {
         reader.seek(payload_size)?;
 
         Ok(Self { offset, size })
+    }
+}
+
+pub struct PayloadPredicateParse<
+    P,
+    O: Unpin,
+    R,
+    F,
+    const M: usize,
+    const ADVANCE_AFTER_PREDICATE: bool,
+>(
+    P,
+    O,
+    crate::reader::async_reader::AsyncReadUntil<F, R, O, M, ADVANCE_AFTER_PREDICATE>,
+);
+
+impl<
+    P: Options + Unpin,
+    F: FnMut(&[u8; M]) -> bool + Unpin,
+    const M: usize,
+    const ADVANCE_AFTER_PRED: bool,
+    R: PollReader<O> + Unpin,
+    O: Offset + Unpin,
+> Future for PayloadPredicateParse<P, O, R, F, M, ADVANCE_AFTER_PRED>
+{
+    type Output = Result<Payload<O>, ParseError>;
+    fn poll(
+        mut self: core::pin::Pin<&mut Self>,
+        cx: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<Self::Output> {
+        let size = core::task::ready!(core::pin::Pin::new(&mut self.2).poll(cx)?);
+        core::task::Poll::Ready(Ok(Payload {
+            offset: self.1,
+            size,
+        }))
+    }
+}
+
+impl<
+    P: Options + Unpin,
+    F: FnMut(&[u8; M]) -> bool + Unpin,
+    const M: usize,
+    const ADVANCE_AFTER_PRED: bool,
+    R: PollReader<O> + Unpin,
+    O: Offset + Unpin,
+> TakeReader<P, R> for PayloadPredicateParse<P, O, R, F, M, ADVANCE_AFTER_PRED>
+{
+    fn take_reader(self) -> (R, P) {
+        (self.2.reader, self.0)
+    }
+    fn borrow_reader(&mut self) -> (&mut R, &P) {
+        (&mut self.2.reader, &self.0)
     }
 }
 
@@ -121,6 +189,24 @@ impl<O: Offset + Unpin> Payload<O> {
         let offset = reader.offset();
         let len = reader.remaining_size();
         PayloadParse::Waiting(reader, options, offset, len)
+    }
+
+    pub fn create_fut_from_predicate<
+        P: Options + Unpin,
+        R: PollReader<O> + Unpin,
+        F: FnMut(&[u8; M]) -> bool,
+        const M: usize,
+        const ADVANCE_AFTER_PREDICATE: bool,
+    >(
+        reader: R,
+        options: P,
+        f: F,
+    ) -> PayloadPredicateParse<P, O, R, F, M, ADVANCE_AFTER_PREDICATE> {
+        PayloadPredicateParse(
+            options,
+            reader.offset(),
+            crate::reader::async_reader::AsyncReadUntil::read_until(reader, f),
+        )
     }
 }
 
