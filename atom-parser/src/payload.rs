@@ -18,6 +18,12 @@ impl<O: Offset, S: Copy> Payload<O, S> {
             len: *size,
         }
     }
+
+    pub fn from_extent(extent: Extent<O, S>) -> Self {
+        let Extent { offset, len } = extent;
+
+        Self { offset, size: len }
+    }
 }
 
 impl<O: Offset> Payload<O> {
