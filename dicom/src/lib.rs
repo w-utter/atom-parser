@@ -221,7 +221,7 @@ fn dicom() {
         match entry {
             DicomEntry::Meta(DicomMetaInfo::TransferSyntaxUID(uid)) => {
                 use values::SmallStringStorage;
-                let len = uid.read(&mut r, &mut string_buf).unwrap();
+                let len = uid.unwrap().read(&mut r, &mut string_buf).unwrap();
                 ctx.update_from_transfer_syntax_uid(&string_buf[..len]);
             }
             o => println!("entry: {o:?}"),

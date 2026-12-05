@@ -447,12 +447,12 @@ pub enum UnknownExplicitValue<O> {
 }
 
 impl<O: atom_parser::Offset> UnknownExplicitValue<O> {
-    pub fn parse<R: atom_parser::Reader<O>, P: atom_parser::Options>(
+    pub fn parse_from_vr<R: atom_parser::Reader<O>, P: atom_parser::Options>(
         reader: &mut R,
         opts: &P,
+        vr: ValueRepr,
     ) -> Result<Self, atom_parser::ParseError> {
         use atom_parser::{Padded, Parse};
-        let vr = ValueRepr::parse(reader, opts)?;
         let len = if vr.uses_extended_len() {
             let _reserved = <[u8; 2]>::parse(reader, opts)?;
             u32::parse(reader, opts)?
@@ -586,6 +586,15 @@ impl<O: atom_parser::Offset> UnknownExplicitValue<O> {
             ),
             ValueRepr::Unknown(u) => panic!("found unknown value repr: {u:?}"),
         })
+    }
+
+    pub fn parse<R: atom_parser::Reader<O>, P: atom_parser::Options>(
+        reader: &mut R,
+        opts: &P,
+    ) -> Result<Self, atom_parser::ParseError> {
+        use atom_parser::Parse;
+        let vr = ValueRepr::parse(reader, opts)?;
+        Self::parse_from_vr(reader, opts, vr)
     }
 }
 

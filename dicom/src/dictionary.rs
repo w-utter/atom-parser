@@ -12,7 +12,7 @@ macro_rules! meta_tags {
         #[derive(Debug)]
         pub enum DicomMetaInfo<O> {
             $(
-                $name(<$underlying as atom_parser::Parsed>::Output<O>),
+                $name(Result<<$underlying as atom_parser::Parsed>::Output<O>, UnknownExplicitValue<O>>),
             )*
         }
 
@@ -97,7 +97,7 @@ macro_rules! predefined_tags {
                     $(
                         $bind_tag: u16,
                     )?
-                    value: <$underlying as atom_parser::Parsed>::Output<O>,
+                    value: Result<<$underlying as atom_parser::Parsed>::Output<O>, UnknownExplicitValue<O>>,
                 },
             )*
             Unknown{
@@ -147,7 +147,7 @@ macro_rules! predefined_tags {
                             Self::$name {
                                 $($bind_group,)?
                                 $($bind_tag,)?
-                                value,
+                                value: Ok(value),
                             }
                         }
                     )*

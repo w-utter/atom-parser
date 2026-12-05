@@ -1,5 +1,5 @@
 use crate::ValueRepr;
-use crate::values::ItemSequence;
+use crate::values::{ItemSequence, UnknownExplicitValue};
 use atom_parser::{
     AsyncParse, Offset, Options, Padded, Parse, ParseError, Parsed, PollReader, Reader,
     SwapOffsets, Tag,
@@ -11,14 +11,14 @@ impl<T: Tag<ValueRepr>> TagLength<T> {
     pub fn parse_explicit<O: Offset, R: Reader<O>, P: Options>(
         reader: &mut R,
         opts: &P,
-    ) -> Result<<T as Parsed>::Output<O>, ParseError>
+    ) -> Result<Result<<T as Parsed>::Output<O>, UnknownExplicitValue<O>>, ParseError>
     where
         T: Parse<O>,
         <T as atom_parser::Parsed>::Output<O>: From<ItemSequence<O>>,
     {
         let vr = ValueRepr::parse(reader, opts)?;
         if vr != T::TAG && !matches!(T::TAG, ValueRepr::UnknownRepr) {
-            panic!("expected: {:?}, found {vr:?}", T::TAG);
+            return Ok(Err(UnknownExplicitValue::parse_from_vr(reader, opts, vr)?));
         }
 
         let len = if T::TAG.uses_extended_len() {
@@ -32,14 +32,14 @@ impl<T: Tag<ValueRepr>> TagLength<T> {
                 let extent =
                     crate::sequence::parse_item_sequence_explicit_undefined_len(reader, opts)?;
                 let sequence = ItemSequence::from_extent(extent);
-                return Ok(sequence.into());
+                return Ok(Ok(sequence.into()));
             } else {
                 len
             }
         } else {
             u16::parse(reader, opts)? as u32
         };
-        <Padded<O, u32, T>>::parse_from_len(len, reader, opts)
+        Ok(Ok(<Padded<O, u32, T>>::parse_from_len(len, reader, opts)?))
     }
 
     pub async fn parse_explicit_async<
