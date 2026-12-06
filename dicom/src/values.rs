@@ -447,12 +447,12 @@ pub enum UnknownExplicitValue<O> {
 }
 
 impl<O: atom_parser::Offset> UnknownExplicitValue<O> {
-    pub fn parse<R: atom_parser::Reader<O>, P: atom_parser::Options>(
+    pub fn parse_from_vr<R: atom_parser::Reader<O>, P: atom_parser::Options>(
         reader: &mut R,
         opts: &P,
+        vr: ValueRepr,
     ) -> Result<Self, atom_parser::ParseError> {
         use atom_parser::{Padded, Parse};
-        let vr = ValueRepr::parse(reader, opts)?;
         let len = if vr.uses_extended_len() {
             let _reserved = <[u8; 2]>::parse(reader, opts)?;
             u32::parse(reader, opts)?
@@ -587,18 +587,254 @@ impl<O: atom_parser::Offset> UnknownExplicitValue<O> {
             ValueRepr::Unknown(u) => panic!("found unknown value repr: {u:?}"),
         })
     }
+
+    pub fn parse<R: atom_parser::Reader<O>, P: atom_parser::Options>(
+        reader: &mut R,
+        opts: &P,
+    ) -> Result<Self, atom_parser::ParseError> {
+        use atom_parser::Parse;
+        let vr = ValueRepr::parse(reader, opts)?;
+        Self::parse_from_vr(reader, opts, vr)
+    }
+
+    pub async fn parse_from_vr_async<
+        R: atom_parser::AsyncReader<O> + Unpin,
+        P: atom_parser::Options + Unpin,
+    >(
+        reader: &mut R,
+        opts: &P,
+        vr: ValueRepr,
+    ) -> Result<Self, atom_parser::ParseError>
+    where
+        O: Unpin,
+    {
+        use atom_parser::{AsyncParse, Padded};
+        let len = if vr.uses_extended_len() {
+            let _reserved = <[u8; 2]>::parse_async(reader, opts).await?;
+            u32::parse_async(reader, opts).await?
+        } else {
+            u16::parse_async(reader, opts).await? as u32
+        };
+
+        if len == u32::MAX {
+            if !vr.supports_undefined_len() {
+                panic!()
+            }
+            // FIXME: statemachine can maybe avoid this box
+            let extent = Box::pin(
+                crate::sequence::parse_item_sequence_explicit_undefined_len_async(reader, opts),
+            )
+            .await?;
+            let sequence = ItemSequence::from_extent(extent);
+
+            return Ok(match vr {
+                ValueRepr::OtherByte => Self::OtherByte(MaybeSequenced::Sequenced(sequence)),
+                ValueRepr::ItemSequence => Self::ItemSequence(sequence),
+                ValueRepr::UnknownRepr => Self::Unknown(MaybeSequenced::Sequenced(sequence)),
+                _ => unreachable!(),
+            });
+        }
+
+        Ok(match vr {
+            ValueRepr::ApplicationEntity => Self::ApplicationEntity(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::AgeString => Self::AgeString(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::AttributeTag => Self::AttributeTag(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::CodeString => Self::CodeString(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::Date => Self::Date(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::DecimalString => Self::DecimalString(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::DateTime => Self::DateTime(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::FloatingPoint32 => Self::FloatingPoint32(
+                <Padded<O, u32, Trailing<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::FloatingPoint64 => Self::FloatingPoint64(
+                <Padded<O, u32, Trailing<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::IntegerString => Self::IntegerString(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::LongString => Self::LongString(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::LongText => Self::LongText(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::OtherByte => Self::OtherByte(MaybeSequenced::Normal(
+                <Padded<O, u32, OtherByte>>::create_fut_from_len(len, reader, opts).await?,
+            )),
+            ValueRepr::OtherDouble => Self::OtherDouble(
+                <Padded<O, u32, OtherDouble>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::OtherFloat => Self::OtherFloat(
+                <Padded<O, u32, OtherFloat>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::OtherLong => Self::OtherLong(
+                <Padded<O, u32, OtherLong>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::OtherVeryLong => Self::OtherVeryLong(
+                <Padded<O, u32, OtherVeryLong>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::OtherWord => Self::OtherWord(
+                <Padded<O, u32, OtherWord>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::PersonName => Self::PersonName(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::ShortString => Self::ShortString(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::SignedLong => Self::SignedLong(
+                <Padded<O, u32, Trailing<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::ItemSequence => Self::ItemSequence(
+                <Padded<O, u32, ItemSequence>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::SignedShort => Self::SignedShort(
+                <Padded<O, u32, Trailing<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::ShortText => Self::ShortText(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::SignedVeryLong => Self::SignedVeryLong(
+                <Padded<O, u32, Trailing<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::Time => Self::Time(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::UnlimitedCharacters => Self::UnlimitedCharacters(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::UniqueIdentifier => Self::UniqueIdentifier(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::UnsignedLong => Self::UnsignedLong(
+                <Padded<O, u32, Trailing<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::UnknownRepr => Self::Unknown(MaybeSequenced::Normal(
+                <Padded<O, u32, UnknownValue>>::create_fut_from_len(len, reader, opts).await?,
+            )),
+            ValueRepr::UniversalResource => Self::UniversalResource(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::UnsignedShort => Self::UnsignedShort(
+                <Padded<O, u32, Trailing<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::UnlimitedText => Self::UnlimitedCharacters(
+                <Padded<O, u32, Delimited<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::UnsignedVeryLong => Self::UnsignedVeryLong(
+                <Padded<O, u32, Trailing<_>>>::create_fut_from_len(len, reader, opts).await?,
+            ),
+            ValueRepr::Unknown(u) => panic!("found unknown value repr: {u:?}"),
+        })
+    }
+
+    pub async fn parse_async<
+        R: atom_parser::AsyncReader<O> + Unpin,
+        P: atom_parser::Options + Unpin,
+    >(
+        reader: &mut R,
+        opts: &P,
+    ) -> Result<Self, atom_parser::ParseError>
+    where
+        O: Unpin,
+    {
+        use atom_parser::AsyncParse;
+        let vr = ValueRepr::parse_async(reader, opts).await?;
+        Self::parse_from_vr_async(reader, opts, vr).await
+    }
+}
+
+#[derive(Debug)]
+pub enum UnknownImplicitValue<O> {
+    Value(<UnknownValue as atom_parser::Parsed>::Output<O>),
+    Sequence(ItemSequence<O>),
 }
 
 #[derive(Debug)]
 pub enum UnknownDicomEntry<O> {
     Explicit(UnknownExplicitValue<O>),
-    Implicit(<UnknownValue as atom_parser::Parsed>::Output<O>),
+    Implicit(UnknownImplicitValue<O>),
 }
 
 #[derive(Debug)]
 pub enum MaybeSequenced<T, O = usize> {
     Normal(T),
     Sequenced(ItemSequence<O>),
+}
+
+pub struct AsyncMaybeSequencedParse<
+    T: atom_parser::AsyncParse<O>,
+    R: atom_parser::PollReader<O> + Unpin,
+    P: atom_parser::Options + Unpin,
+    O: atom_parser::Offset + Unpin,
+>(T::Fut<P, R>)
+where
+    <T as atom_parser::Parsed>::Output<O>: Unpin;
+
+impl<
+    T: atom_parser::AsyncParse<O>,
+    R: atom_parser::PollReader<O> + Unpin,
+    P: atom_parser::Options + Unpin,
+    O: atom_parser::Offset + Unpin,
+> Future for AsyncMaybeSequencedParse<T, R, P, O>
+where
+    <T as atom_parser::Parsed>::Output<O>: Unpin,
+{
+    type Output =
+        Result<MaybeSequenced<<T as atom_parser::Parsed>::Output<O>, O>, atom_parser::ParseError>;
+    fn poll(
+        mut self: core::pin::Pin<&mut Self>,
+        cx: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<Self::Output> {
+        let res = core::task::ready!(core::pin::Pin::new(&mut self.0).poll(cx))?;
+        core::task::Poll::Ready(Ok(MaybeSequenced::Normal(res)))
+    }
+}
+
+impl<
+    T: atom_parser::AsyncParse<O>,
+    R: atom_parser::PollReader<O> + Unpin,
+    P: atom_parser::Options + Unpin,
+    O: atom_parser::Offset + Unpin,
+> atom_parser::TakeReader<P, R> for AsyncMaybeSequencedParse<T, R, P, O>
+where
+    <T as atom_parser::Parsed>::Output<O>: Unpin,
+{
+    fn take_reader(self) -> (R, P) {
+        self.0.take_reader()
+    }
+    fn borrow_reader(&mut self) -> (&mut R, &P) {
+        self.0.borrow_reader()
+    }
+}
+
+impl<O: atom_parser::Offset + Unpin, T: atom_parser::AsyncParse<O>> atom_parser::AsyncParse<O>
+    for MaybeSequenced<T>
+where
+    <T as atom_parser::Parsed>::Output<O>: Unpin,
+{
+    type Fut<P: atom_parser::Options + Unpin, R: atom_parser::PollReader<O> + Unpin> =
+        AsyncMaybeSequencedParse<T, R, P, O>;
+    fn create_fut<P: atom_parser::Options + Unpin, R: atom_parser::PollReader<O> + Unpin>(
+        reader: R,
+        options: P,
+    ) -> Self::Fut<P, R> {
+        AsyncMaybeSequencedParse(T::create_fut(reader, options))
+    }
 }
 
 impl<T: Tag<ValueRepr>, O> Tag<ValueRepr> for MaybeSequenced<T, O> {
@@ -632,28 +868,76 @@ pub trait SmallStringStorage<O: atom_parser::Offset> {
         reader: &mut R,
         buf: &mut [u8],
     ) -> Result<usize, atom_parser::IoError>;
-}
 
-impl<O: atom_parser::Offset> SmallStringStorage<O> for UniqueIdentifier<O> {
-    const MAX_SIZE: usize = 64;
-    fn read<R: atom_parser::Reader<O>>(
+    #[allow(async_fn_in_trait)]
+    async fn async_read<R: atom_parser::AsyncReader<O>>(
         &self,
         reader: &mut R,
         buf: &mut [u8],
-    ) -> Result<usize, atom_parser::IoError> {
-        assert!(buf.len() >= Self::MAX_SIZE);
-        let extent = self.val.extent();
-        let Ok(extent_len) = extent.len.try_into() else {
-            panic!()
-        };
+    ) -> Result<usize, atom_parser::IoError>
+    where
+        O: Unpin;
+}
 
-        if extent_len > Self::MAX_SIZE {
-            panic!()
-        } else {
-            reader.read_extent(extent, buf)?;
-            Ok(extent_len)
-        }
+macro_rules! small_string_storage {
+    ($([$name:ident, $field:ident, $size:expr]),*$(,)?) => {
+        $(
+            impl<O: atom_parser::Offset> SmallStringStorage<O> for $name<O> {
+                const MAX_SIZE: usize = $size;
+                fn read<R: atom_parser::Reader<O>>(
+                    &self,
+                    reader: &mut R,
+                    buf: &mut [u8],
+                ) -> Result<usize, atom_parser::IoError> {
+                    assert!(buf.len() >= Self::MAX_SIZE);
+                    let extent = self.$field.extent();
+                    let Ok(extent_len) = extent.len.try_into() else {
+                        panic!()
+                    };
+
+                    if extent_len > Self::MAX_SIZE {
+                        panic!()
+                    } else {
+                        reader.read_extent(extent, buf)?;
+                        Ok(extent_len)
+                    }
+                }
+
+                async fn async_read<R: atom_parser::AsyncReader<O>>(
+                    &self,
+                    reader: &mut R,
+                    buf: &mut [u8],
+                ) -> Result<usize, atom_parser::IoError> where O: Unpin {
+                    assert!(buf.len() >= Self::MAX_SIZE);
+                    let extent = self.$field.extent();
+                    let Ok(extent_len) = extent.len.try_into() else {
+                        panic!()
+                    };
+
+                    if extent_len > Self::MAX_SIZE {
+                        panic!()
+                    } else {
+                        reader.async_read_extent(extent, buf).await?;
+                        Ok(extent_len)
+                    }
+                }
+            }
+        )*
     }
 }
-// TODO: impl for rest of string based types
-// - then support for Delimited<T: SmallStringStorage>
+
+small_string_storage! {
+    [ApplicationEntity, string, 16],
+    [AgeString, string, 4],
+    [CodeString, string, 16],
+    [Date, date, 8],
+    [DecimalString, string, 16],
+    [DateTime, datetime, 26],
+    [IntegerString, val, 12],
+    [LongString, val, 64],
+    [PersonName, name, 64],
+    [ShortString, val, 16],
+    [ShortText, val, 1024],
+    [Time, val, 16],
+    [UniqueIdentifier, val, 64],
+}

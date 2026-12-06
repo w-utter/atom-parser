@@ -1,8 +1,8 @@
 use crate::ValueRepr;
-use crate::values::ItemSequence;
+use crate::dictionary::DictionaryValue;
+use crate::values::{ItemSequence, UnknownExplicitValue, UnknownImplicitValue};
 use atom_parser::{
-    AsyncParse, Offset, Options, Padded, Parse, ParseError, Parsed, PollReader, Reader,
-    SwapOffsets, Tag,
+    AsyncParse, AsyncReader, Offset, Options, Padded, Parse, ParseError, Parsed, Reader, Tag,
 };
 
 pub struct TagLength<T: Tag<ValueRepr>>(core::marker::PhantomData<T>);
@@ -11,14 +11,15 @@ impl<T: Tag<ValueRepr>> TagLength<T> {
     pub fn parse_explicit<O: Offset, R: Reader<O>, P: Options>(
         reader: &mut R,
         opts: &P,
-    ) -> Result<<T as Parsed>::Output<O>, ParseError>
+    ) -> Result<DictionaryValue<T, O>, ParseError>
     where
         T: Parse<O>,
         <T as atom_parser::Parsed>::Output<O>: From<ItemSequence<O>>,
     {
         let vr = ValueRepr::parse(reader, opts)?;
         if vr != T::TAG && !matches!(T::TAG, ValueRepr::UnknownRepr) {
-            panic!("expected: {:?}, found {vr:?}", T::TAG);
+            let unexpected = UnknownExplicitValue::parse_from_vr(reader, opts, vr)?;
+            return Ok(DictionaryValue::unexpected_explicit(unexpected));
         }
 
         let len = if T::TAG.uses_extended_len() {
@@ -27,57 +28,73 @@ impl<T: Tag<ValueRepr>> TagLength<T> {
             let len = u32::parse(reader, opts)?;
             if len == u32::MAX {
                 if !T::TAG.supports_undefined_len() {
-                    panic!()
+                    panic!("{} does not support undefined length", stringify!(T::TAG))
                 }
                 let extent =
                     crate::sequence::parse_item_sequence_explicit_undefined_len(reader, opts)?;
                 let sequence = ItemSequence::from_extent(extent);
-                return Ok(sequence.into());
+                return Ok(DictionaryValue::Expected(sequence.into()));
             } else {
                 len
             }
         } else {
             u16::parse(reader, opts)? as u32
         };
-        <Padded<O, u32, T>>::parse_from_len(len, reader, opts)
+        Ok(DictionaryValue::Expected(
+            <Padded<O, u32, T>>::parse_from_len(len, reader, opts)?,
+        ))
     }
 
     pub async fn parse_explicit_async<
         O: Offset + Unpin,
-        R: PollReader<O> + SwapOffsets<O> + Unpin,
+        R: AsyncReader<O> + Unpin,
         P: Options + Unpin,
     >(
         reader: &mut R,
         opts: &P,
-    ) -> Result<<T as Parsed>::Output<O>, ParseError>
+    ) -> Result<DictionaryValue<T, O>, ParseError>
     where
-        T: AsyncParse<O>,
-        <T as Parsed>::Output<O>: Unpin + From<ItemSequence<O>>,
+        T: AsyncParse<O> + Unpin,
+        <T as atom_parser::Parsed>::Output<O>: From<ItemSequence<O>> + Unpin,
     {
         let vr = ValueRepr::parse_async(reader, opts).await?;
         if vr != T::TAG && !matches!(T::TAG, ValueRepr::UnknownRepr) {
-            panic!("expected: {:?}, found {vr:?}", T::TAG);
+            // FIXME: statemachine can maybe avoid this box
+            let unexpected =
+                Box::pin(UnknownExplicitValue::parse_from_vr_async(reader, opts, vr)).await?;
+            return Ok(DictionaryValue::unexpected_explicit(unexpected));
         }
 
         let len = if T::TAG.uses_extended_len() {
             let _reserved = <[u8; 2]>::parse_async(reader, opts).await?;
-            let len = u32::parse_async(reader, opts).await?;
 
+            let len = u32::parse_async(reader, opts).await?;
             if len == u32::MAX {
-                todo!("async impl")
+                if !T::TAG.supports_undefined_len() {
+                    panic!("{} does not support undefined length", stringify!(T::TAG))
+                }
+                // FIXME: statemachine can maybe avoid this box
+                let extent = Box::pin(
+                    crate::sequence::parse_item_sequence_explicit_undefined_len_async(reader, opts),
+                )
+                .await?;
+                let sequence = ItemSequence::from_extent(extent);
+                return Ok(DictionaryValue::Expected(sequence.into()));
             } else {
                 len
             }
         } else {
             u16::parse_async(reader, opts).await? as u32
         };
-        <Padded<O, u32, T>>::create_fut_from_len(len, reader, opts).await
+        Ok(DictionaryValue::Expected(
+            <Padded<O, u32, T>>::create_fut_from_len(len, reader, opts).await?,
+        ))
     }
 
     pub fn parse_implicit<O: Offset, R: Reader<O>, P: Options>(
         reader: &mut R,
         opts: &P,
-    ) -> Result<<T as Parsed>::Output<O>, ParseError>
+    ) -> Result<DictionaryValue<T, O>, ParseError>
     where
         T: Parse<O>,
         <T as Parsed>::Output<O>: From<ItemSequence<O>>,
@@ -85,31 +102,59 @@ impl<T: Tag<ValueRepr>> TagLength<T> {
         let len = u32::parse(reader, opts)?;
         if len == u32::MAX {
             if !T::TAG.supports_undefined_len() {
-                panic!();
+                let extent =
+                    crate::sequence::parse_item_sequence_implicit_undefined_len(reader, opts)?;
+                let sequence = ItemSequence::from_extent(extent);
+
+                return Ok(DictionaryValue::unexpected_implicit(
+                    UnknownImplicitValue::Sequence(sequence),
+                ));
             }
             let extent = crate::sequence::parse_item_sequence_implicit_undefined_len(reader, opts)?;
             let sequence = ItemSequence::from_extent(extent);
-            return Ok(sequence.into());
+            return Ok(DictionaryValue::Expected(sequence.into()));
         }
-        <Padded<O, u32, T>>::parse_from_len(len, reader, opts)
+        Ok(DictionaryValue::Expected(
+            <Padded<O, u32, T>>::parse_from_len(len, reader, opts)?,
+        ))
     }
 
     pub async fn parse_implicit_async<
         O: Offset + Unpin,
-        R: PollReader<O> + SwapOffsets<O> + Unpin,
+        R: AsyncReader<O> + Unpin,
         P: Options + Unpin,
     >(
         reader: &mut R,
         opts: &P,
-    ) -> Result<<T as Parsed>::Output<O>, ParseError>
+    ) -> Result<DictionaryValue<T, O>, ParseError>
     where
         T: AsyncParse<O>,
-        <T as Parsed>::Output<O>: Unpin,
+        <T as Parsed>::Output<O>: From<ItemSequence<O>> + Unpin,
     {
         let len = u32::parse_async(reader, opts).await?;
         if len == u32::MAX {
-            todo!("async impl")
+            if !T::TAG.supports_undefined_len() {
+                // FIXME: statemachine can maybe avoid this box
+                let extent = Box::pin(
+                    crate::sequence::parse_item_sequence_implicit_undefined_len_async(reader, opts),
+                )
+                .await?;
+                let sequence = ItemSequence::from_extent(extent);
+
+                return Ok(DictionaryValue::unexpected_implicit(
+                    UnknownImplicitValue::Sequence(sequence),
+                ));
+            }
+            // FIXME: statemachine can maybe avoid this box
+            let extent = Box::pin(
+                crate::sequence::parse_item_sequence_implicit_undefined_len_async(reader, opts),
+            )
+            .await?;
+            let sequence = ItemSequence::from_extent(extent);
+            return Ok(DictionaryValue::Expected(sequence.into()));
         }
-        <Padded<O, u32, T>>::create_fut_from_len(len, reader, opts).await
+        Ok(DictionaryValue::Expected(
+            <Padded<O, u32, T>>::create_fut_from_len(len, reader, opts).await?,
+        ))
     }
 }

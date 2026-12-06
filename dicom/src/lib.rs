@@ -2,9 +2,9 @@ use atom_parser::make_atom;
 mod explicit_len;
 
 mod dictionary;
-pub use dictionary::{DicomEntry, DicomMetaInfo};
+pub use dictionary::{DicomEntry, DicomMetaInfo, DictionaryValue};
 mod values;
-pub use values::ValueRepr;
+pub use values::{SmallStringStorage, ValueRepr};
 mod sequence;
 
 make_atom! {
@@ -72,11 +72,23 @@ impl ValueRepr {
     }
 }
 
-// TODO: can use UserDefinedEndianess<..> wrapper to take this and change the endianess if the
-// transfer syntax makes it not little endian
 pub struct TransferSyntaxCtx {
     transfer_syntax: TransferSyntax,
     endianess: atom_parser::Endianess,
+}
+
+pub struct WithTransferSyntax<'a, T> {
+    pub ctx: &'a TransferSyntaxCtx,
+    pub opts: T,
+}
+
+impl<'a, T: atom_parser::Options> atom_parser::Options for WithTransferSyntax<'a, T> {
+    fn options(&self) -> &atom_parser::ParseOptions {
+        self.opts.options()
+    }
+    fn endianess(&self) -> &atom_parser::Endianess {
+        &self.ctx.endianess
+    }
 }
 
 enum TransferSyntax {
@@ -221,7 +233,56 @@ fn dicom() {
         match entry {
             DicomEntry::Meta(DicomMetaInfo::TransferSyntaxUID(uid)) => {
                 use values::SmallStringStorage;
-                let len = uid.read(&mut r, &mut string_buf).unwrap();
+                let len = uid.unwrap().read(&mut r, &mut string_buf).unwrap();
+                ctx.update_from_transfer_syntax_uid(&string_buf[..len]);
+            }
+            o => println!("entry: {o:?}"),
+        }
+    }
+    panic!()
+}
+
+// FIXME: this needs increased default stack size (4mb seems to work)
+// otherwise this will overflow the stack
+#[tokio::test]
+async fn dicom_async() {
+    #[cfg(feature = "std")]
+    let mut r = {
+        let file = tokio::fs::File::open(TEST_FILE).await.unwrap();
+        let size = file.metadata().await.unwrap().len();
+        let file = std::sync::Arc::new(file.into_std().await);
+        atom_parser::reader::AsyncFileReader::<_, 1024>::new(file, size)
+    };
+    #[cfg(not(feature = "std"))]
+    let mut r = {
+        let bytes = std::fs::read(TEST_FILE).unwrap();
+        atom_parser::InMemoryReader::from_buf(bytes)
+    };
+
+    let opts = atom_parser::ParseOptions {
+        endianess: atom_parser::Endianess::Little,
+        ..Default::default()
+    };
+    use atom_parser::{AsyncParse, PollReader};
+    let dicom = DicomFile::parse_async(&mut r, &opts).await.unwrap();
+    let mut r = atom_parser::BacktrackReader::from_extent(&mut r, dicom.data.extent());
+    let mut ctx = TransferSyntaxCtx {
+        transfer_syntax: TransferSyntax::Explicit,
+        endianess: atom_parser::Endianess::Little,
+    };
+    let mut string_buf = [0u8; 128];
+    while r.remaining_size() > 0 {
+        let entry = DicomEntry::parse_async(&mut r, &opts, &mut ctx)
+            .await
+            .unwrap();
+        match entry {
+            DicomEntry::Meta(DicomMetaInfo::TransferSyntaxUID(uid)) => {
+                use values::SmallStringStorage;
+                let len = uid
+                    .unwrap()
+                    .async_read(&mut r, &mut string_buf)
+                    .await
+                    .unwrap();
                 ctx.update_from_transfer_syntax_uid(&string_buf[..len]);
             }
             o => println!("entry: {o:?}"),

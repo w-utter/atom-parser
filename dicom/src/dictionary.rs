@@ -1,6 +1,37 @@
 use crate::explicit_len::TagLength;
 use crate::values::*;
-use crate::{Group, GroupAndElement, TransferSyntaxCtx};
+use crate::{Group, GroupAndElement, TransferSyntaxCtx, WithTransferSyntax};
+
+#[derive(Debug)]
+pub enum DictionaryValue<T: atom_parser::Parsed, O> {
+    Expected(T::Output<O>),
+    // FIXME: for whatever reason, not boxing this bricks the compiler
+    // maybe its an issue with computing the layout if its combined with
+    // DicomEntry seems to scale compilation time exponentially with the amount of
+    // entries specified, but preferrably this box would be removed.
+    Unexpected(Box<UnknownDicomEntry<O>>),
+}
+
+impl<T: atom_parser::Parsed, O: core::fmt::Debug> DictionaryValue<T, O> {
+    pub fn unwrap(self) -> T::Output<O> {
+        match self {
+            Self::Expected(e) => e,
+            Self::Unexpected(u) => {
+                panic!("data layout was not as expected: {:?}", &*u)
+            }
+        }
+    }
+}
+
+impl<T: atom_parser::Parsed, O> DictionaryValue<T, O> {
+    pub fn unexpected_explicit(val: UnknownExplicitValue<O>) -> Self {
+        Self::Unexpected(Box::new(UnknownDicomEntry::Explicit(val)))
+    }
+
+    pub fn unexpected_implicit(val: UnknownImplicitValue<O>) -> Self {
+        Self::Unexpected(Box::new(UnknownDicomEntry::Implicit(val)))
+    }
+}
 
 macro_rules! meta_tags {
     (
@@ -12,7 +43,7 @@ macro_rules! meta_tags {
         #[derive(Debug)]
         pub enum DicomMetaInfo<O> {
             $(
-                $name(<$underlying as atom_parser::Parsed>::Output<O>),
+                $name(DictionaryValue<$underlying, O>),
             )*
         }
 
@@ -20,7 +51,6 @@ macro_rules! meta_tags {
             pub fn parse<R: atom_parser::Reader<O>, P: atom_parser::Options>(reader: &mut R, opts: &P, ctx: &mut TransferSyntaxCtx) -> Result<Self, atom_parser::ParseError> {
                 use atom_parser::Parse;
                 let GroupAndElement(group, tag) = GroupAndElement::parse(reader, opts)?;
-                println!("group and tag: {:x?}", (group, tag));
                 Ok(if matches!(group, Group::Metadata) {
                     match tag {
                         $(
@@ -35,10 +65,46 @@ macro_rules! meta_tags {
                         }
                     }
                 } else {
+                    let opts = WithTransferSyntax {
+                        ctx,
+                        opts,
+                    };
                     if ctx.transfer_syntax.is_explicit() {
-                        Self::parse_explicit_from_tag(group, tag, reader, opts)?
+                        Self::parse_explicit_from_tag(group, tag, reader, &opts)?
                     } else {
-                        Self::parse_implicit_from_tag(group, tag, reader, opts)?
+                        Self::parse_implicit_from_tag(group, tag, reader, &opts)?
+                    }
+                })
+            }
+        }
+
+        impl <O: atom_parser::Offset + Unpin> DicomEntry<O> {
+            pub async fn parse_async<R: atom_parser::AsyncReader<O> + Unpin, P: atom_parser::Options + Unpin>(reader: &mut R, opts: &P, ctx: &mut TransferSyntaxCtx) -> Result<Self, atom_parser::ParseError> {
+                use atom_parser::AsyncParse;
+                let GroupAndElement(group, tag) = GroupAndElement::parse_async(reader, opts).await?;
+                Ok(if matches!(group, Group::Metadata) {
+                    match tag {
+                        $(
+                            $tag => Self::Meta(DicomMetaInfo::$name(TagLength::<$underlying>::parse_explicit_async(reader, opts).await?)),
+                        )*
+                        _ => {
+                            Self::Unknown {
+                                tag,
+                                group,
+                                value: UnknownDicomEntry::Explicit(UnknownExplicitValue::parse_async(reader, opts).await?)
+                            }
+                        }
+                    }
+                } else {
+                    let opts = WithTransferSyntax {
+                        ctx,
+                        opts,
+                    };
+
+                    if ctx.transfer_syntax.is_explicit() {
+                        Self::parse_explicit_from_tag_async(group, tag, reader, &opts).await?
+                    } else {
+                        Self::parse_implicit_from_tag_async(group, tag, reader, &opts).await?
                     }
                 })
             }
@@ -82,9 +148,6 @@ macro_rules! predefined_tags {
         ),*
         $(,)?
     ) => {
-        // TODO: async impl
-        // - can just use async fn
-
         #[derive(Debug)]
         pub enum DicomEntry<O> {
             Meta(DicomMetaInfo<O>),
@@ -97,7 +160,7 @@ macro_rules! predefined_tags {
                     $(
                         $bind_tag: u16,
                     )?
-                    value: <$underlying as atom_parser::Parsed>::Output<O>,
+                    value: DictionaryValue<$underlying, O>,
                 },
             )*
             Unknown{
@@ -134,6 +197,33 @@ macro_rules! predefined_tags {
             }
         }
 
+        impl <O: atom_parser::Offset + Unpin> DicomEntry<O> {
+            pub async fn parse_explicit_from_tag_async<R: atom_parser::AsyncReader<O> + Unpin, P: atom_parser::Options + Unpin>(group: Group, element: u16, reader: &mut R, opts: &P) -> Result<Self, atom_parser::ParseError> {
+                Ok(match (group, element) {
+                    $(
+                        (
+                            $($bind_group @ )? $group,
+                            $($bind_tag @ )? $tag,
+                        ) => {
+                            let value = TagLength::<$underlying>::parse_explicit_async(reader, opts).await?;
+                            Self::$name {
+                                $($bind_group,)?
+                                $($bind_tag,)?
+                                value,
+                            }
+                        }
+                    )*
+                    (group, tag) => {
+                        Self::Unknown {
+                            group,
+                            tag,
+                            value: UnknownDicomEntry::Explicit(UnknownExplicitValue::parse_async(reader, opts).await?),
+                        }
+                    }
+                })
+            }
+        }
+
         impl <O: atom_parser::Offset> DicomEntry<O> {
             pub fn parse_implicit_from_tag<R: atom_parser::Reader<O>, P: atom_parser::Options>(group: Group, element: u16, reader: &mut R, opts: &P) -> Result<Self, atom_parser::ParseError> {
                 use atom_parser::Parse;
@@ -154,14 +244,55 @@ macro_rules! predefined_tags {
                     (group, tag) => {
                         let len = u32::parse(reader, opts)?;
 
-                        if len == u32::MAX {
-                            todo!()
+                        let value = if len == u32::MAX {
+                            let extent = crate::sequence::parse_item_sequence_implicit_undefined_len(reader, opts)?;
+                            let sequence = ItemSequence::from_extent(extent);
+                            UnknownDicomEntry::Implicit(UnknownImplicitValue::Sequence(sequence))
                         } else {
-                            Self::Unknown {
-                                group,
-                                tag,
-                                value: UnknownDicomEntry::Implicit(<atom_parser::Padded<O, u32, UnknownValue>>::parse_from_len(len, reader, opts)?),
+                            UnknownDicomEntry::Implicit(UnknownImplicitValue::Value(<atom_parser::Padded<O, u32, UnknownValue>>::parse_from_len(len, reader, opts)?))
+                        };
+                        Self::Unknown {
+                            group,
+                            tag,
+                            value,
+                        }
+                    }
+                })
+            }
+        }
+
+        impl <O: atom_parser::Offset + Unpin> DicomEntry<O> {
+            pub async fn parse_implicit_from_tag_async<R: atom_parser::AsyncReader<O> + Unpin, P: atom_parser::Options + Unpin>(group: Group, element: u16, reader: &mut R, opts: &P) -> Result<Self, atom_parser::ParseError> {
+                use atom_parser::AsyncParse;
+                Ok(match (group, element) {
+                    $(
+                        (
+                            $($bind_group @ )? $group,
+                            $($bind_tag @ )? $tag,
+                        ) => {
+                            let value = TagLength::<$underlying>::parse_implicit_async(reader, opts).await?;
+                            Self::$name {
+                                $($bind_group,)?
+                                $($bind_tag,)?
+                                value,
                             }
+                        }
+                    )*
+                    (group, tag) => {
+                        let len = u32::parse_async(reader, opts).await?;
+
+                        let value = if len == u32::MAX {
+                            // FIXME: statemachine can maybe avoid this box
+                            let extent = Box::pin(crate::sequence::parse_item_sequence_implicit_undefined_len_async(reader, opts)).await?;
+                            let sequence = ItemSequence::from_extent(extent);
+                            UnknownDicomEntry::Implicit(UnknownImplicitValue::Sequence(sequence))
+                        } else {
+                            UnknownDicomEntry::Implicit(UnknownImplicitValue::Value(<atom_parser::Padded<O, u32, UnknownValue>>::create_fut_from_len(len, reader, opts).await?))
+                        };
+                        Self::Unknown {
+                            group,
+                            tag,
+                            value,
                         }
                     }
                 })
