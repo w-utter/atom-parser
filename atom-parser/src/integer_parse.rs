@@ -10,8 +10,20 @@ pub enum IntegerParse<P, O, R, T, const N: usize> {
 }
 
 pub struct NonzeroIntegerParse<P, O, R, T, const N: usize>(IntegerParse<P, O, R, T, N>);
+pub struct OptionalNonzeroIntegerParse<P, O, R, T, const N: usize>(IntegerParse<P, O, R, T, N>);
 
 impl<P: Options, O, R, T, const N: usize> TakeReader<P, R> for NonzeroIntegerParse<P, O, R, T, N> {
+    fn take_reader(self) -> (R, P) {
+        self.0.take_reader()
+    }
+    fn borrow_reader(&mut self) -> (&mut R, &P) {
+        self.0.borrow_reader()
+    }
+}
+
+impl<P: Options, O, R, T, const N: usize> TakeReader<P, R>
+    for OptionalNonzeroIntegerParse<P, O, R, T, N>
+{
     fn take_reader(self) -> (R, P) {
         self.0.take_reader()
     }
@@ -44,6 +56,10 @@ macro_rules! parse_integers {
                 type Output<O> = core::num::NonZero<$i>;
             }
 
+            impl Parsed for Option<core::num::NonZero<$i>> {
+                type Output<O> = Option<core::num::NonZero<$i>>;
+            }
+
             impl <O: Offset> Parse<O> for $i {
                 fn parse<T: Reader<O>, P: Options>(reader: &mut T, options: P) -> Result<Self, ParseError> {
                     let mut buf = [0; core::mem::size_of::<$i>()];
@@ -62,6 +78,13 @@ macro_rules! parse_integers {
                 fn parse<T: Reader<O>, P: Options>(reader: &mut T, options: P) -> Result<Self, ParseError> {
                     let num = <$i as Parse<O>>::parse(reader, options)?;
                     core::num::NonZero::new(num).ok_or(ParseError::NonNonZeroInteger)
+                }
+            }
+
+            impl <O: Offset> Parse<O> for Option<core::num::NonZero<$i>> {
+                fn parse<T: Reader<O>, P: Options>(reader: &mut T, options: P) -> Result<Self, ParseError> {
+                    let num = <$i as Parse<O>>::parse(reader, options)?;
+                    Ok(core::num::NonZero::new(num))
                 }
             }
 
@@ -108,10 +131,24 @@ macro_rules! parse_integers {
                 }
             }
 
+            impl <O: Offset + Unpin> AsyncParse<O> for Option<core::num::NonZero<$i>> {
+                type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = OptionalNonzeroIntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }>;
+                fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(reader: R, options: P) -> Self::Fut<P, R> {
+                    OptionalNonzeroIntegerParse(IntegerParse::Waiting(reader, options, [0; _], core::marker::PhantomData))
+                }
+            }
+
             impl <P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future for NonzeroIntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }> {
                 type Output = Result<core::num::NonZero<$i>, ParseError>;
                 fn poll(mut self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<Self::Output> {
                     core::task::Poll::Ready(core::num::NonZero::new(core::task::ready!(core::pin::Pin::new(&mut self.0).poll(cx))?).ok_or(ParseError::NonNonZeroInteger))
+                }
+            }
+
+            impl <P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future for OptionalNonzeroIntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }> {
+                type Output = Result<Option<core::num::NonZero<$i>>, ParseError>;
+                fn poll(mut self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<Self::Output> {
+                    core::task::Poll::Ready(Ok(core::num::NonZero::new(core::task::ready!(core::pin::Pin::new(&mut self.0).poll(cx))?)))
                 }
             }
         )*
