@@ -127,11 +127,15 @@ fn get_table_rows(url: &str) -> Vec<TagEntry> {
                 (group, tag)
             };
             let name = {
-                let keyword = core::mem::take(&mut cols[2]);
+                let mut keyword = core::mem::take(&mut cols[2]);
                 // if no name is specified, then its reserved but not used
-                if keyword.is_empty() {
+                let Some(first) = keyword.chars().next() else {
                     return None;
+                };
+                if first.is_lowercase() {
+                    keyword.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
                 }
+
                 keyword.replace('\u{200B}', "")
             };
 

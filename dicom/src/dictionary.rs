@@ -1656,7 +1656,7 @@ predefined_tags! {
     [(Group::Unknown(0x18), 0x1314), FlipAngle => DecimalString],
     [(Group::Unknown(0x18), 0x1315), VariableFlipAngleFlag => CodeString],
     [(Group::Unknown(0x18), 0x1316), SAR => DecimalString],
-    [(Group::Unknown(0x18), 0x1318), dBdt => DecimalString],
+    [(Group::Unknown(0x18), 0x1318), DBdt => DecimalString],
     [(Group::Unknown(0x18), 0x1320), B1rms => FloatingPoint32],
     [(Group::Unknown(0x18), 0x1400), AcquisitionDeviceProcessingDescription => LongString],
     [(Group::Unknown(0x18), 0x1401), AcquisitionDeviceProcessingCode => LongString],
@@ -2500,7 +2500,7 @@ predefined_tags! {
     [(Group::Unknown(0x20), 0x4000), ImageComments => LongText],
     /// NOTE: RET
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x20), 0x5000), OriginalImageIdentification => Delimited<AttributeTag>],
+    [(Group::Unknown(0x20), 0x5000), OriginalImageIdentification => Trailing<AttributeTag>],
     /// NOTE: RET
     /// Multiplicity is 1-n
     [(Group::Unknown(0x20), 0x5002), OriginalImageIdentificationNomenclature => Delimited<LongString>],
@@ -2868,9 +2868,9 @@ predefined_tags! {
     [(Group::Unknown(0x28), 0x6), PlanarConfiguration => UnsignedShort],
     [(Group::Unknown(0x28), 0x8), NumberOfFrames => IntegerString],
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x28), 0x9), FrameIncrementPointer => Delimited<AttributeTag>],
+    [(Group::Unknown(0x28), 0x9), FrameIncrementPointer => Trailing<AttributeTag>],
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x28), 0xa), FrameDimensionPointer => Delimited<AttributeTag>],
+    [(Group::Unknown(0x28), 0xa), FrameDimensionPointer => Trailing<AttributeTag>],
     [(Group::Unknown(0x28), 0x10), Rows => UnsignedShort],
     [(Group::Unknown(0x28), 0x11), Columns => UnsignedShort],
     /// NOTE: RET (2007)
@@ -2902,7 +2902,7 @@ predefined_tags! {
     [(Group::Unknown(0x28), 0x65), CompressionSequence => Delimited<CodeString>],
     /// NOTE: RET (2007)
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x28), 0x66), CompressionStepPointers => Delimited<AttributeTag>],
+    [(Group::Unknown(0x28), 0x66), CompressionStepPointers => Trailing<AttributeTag>],
     /// NOTE: RET (2007)
     [(Group::Unknown(0x28), 0x68), RepeatInterval => UnsignedShort],
     /// NOTE: RET (2007)
@@ -2991,7 +2991,7 @@ predefined_tags! {
     [(Group::Unknown(0x28), 0x403), SequenceOfCompressedData => Delimited<LongString>],
     /// NOTE: RET (2007)
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x28), 0x404), DetailsOfCoefficients => Delimited<AttributeTag>],
+    [(Group::Unknown(0x28), 0x404), DetailsOfCoefficients => Trailing<AttributeTag>],
     /// NOTE: RET (2007)
     [(Group::Unknown(0x28), @<tag> 0x400..=0x4f0), RowsForNthOrderCoefficients => UnsignedShort],
     /// NOTE: RET (2007)
@@ -3001,7 +3001,7 @@ predefined_tags! {
     [(Group::Unknown(0x28), @<tag> 0x402..=0x4f2), CoefficientCoding => Delimited<LongString>],
     /// NOTE: RET (2007)
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x28), @<tag> 0x403..=0x4f3), CoefficientCodingPointers => Delimited<AttributeTag>],
+    [(Group::Unknown(0x28), @<tag> 0x403..=0x4f3), CoefficientCodingPointers => Trailing<AttributeTag>],
     /// NOTE: RET (2007)
     [(Group::Unknown(0x28), 0x700), DCTLabel => LongString],
     /// NOTE: RET (2007)
@@ -3009,14 +3009,14 @@ predefined_tags! {
     [(Group::Unknown(0x28), 0x701), DataBlockDescription => Delimited<CodeString>],
     /// NOTE: RET (2007)
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x28), 0x702), DataBlock => Delimited<AttributeTag>],
+    [(Group::Unknown(0x28), 0x702), DataBlock => Trailing<AttributeTag>],
     /// NOTE: RET (2007)
     [(Group::Unknown(0x28), 0x710), NormalizationFactorFormat => UnsignedShort],
     /// NOTE: RET (2007)
     [(Group::Unknown(0x28), 0x720), ZonalMapNumberFormat => UnsignedShort],
     /// NOTE: RET (2007)
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x28), 0x721), ZonalMapLocation => Delimited<AttributeTag>],
+    [(Group::Unknown(0x28), 0x721), ZonalMapLocation => Trailing<AttributeTag>],
     /// NOTE: RET (2007)
     [(Group::Unknown(0x28), 0x722), ZonalMapFormat => UnsignedShort],
     /// NOTE: RET (2007)
@@ -3030,12 +3030,12 @@ predefined_tags! {
     [(Group::Unknown(0x28), @<tag> 0x802..=0x8f2), NumberOfTables => UnsignedShort],
     /// NOTE: RET (2007)
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x28), @<tag> 0x803..=0x8f3), CodeTableLocation => Delimited<AttributeTag>],
+    [(Group::Unknown(0x28), @<tag> 0x803..=0x8f3), CodeTableLocation => Trailing<AttributeTag>],
     /// NOTE: RET (2007)
     [(Group::Unknown(0x28), @<tag> 0x804..=0x8f4), BitsForCodeWord => UnsignedShort],
     /// NOTE: RET (2007)
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x28), @<tag> 0x808..=0x8f8), ImageDataLocation => Delimited<AttributeTag>],
+    [(Group::Unknown(0x28), @<tag> 0x808..=0x8f8), ImageDataLocation => Trailing<AttributeTag>],
     [(Group::Unknown(0x28), 0xa02), PixelSpacingCalibrationType => CodeString],
     [(Group::Unknown(0x28), 0xa04), PixelSpacingCalibrationDescription => LongString],
     [(Group::Unknown(0x28), 0x1040), PixelIntensityRelationship => CodeString],
@@ -4623,7 +4623,7 @@ predefined_tags! {
     [(Group::Unknown(0x72), 0x40), ImageSetLabel => LongString],
     [(Group::Unknown(0x72), 0x50), SelectorAttributeVR => CodeString],
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x72), 0x52), SelectorSequencePointer => Delimited<AttributeTag>],
+    [(Group::Unknown(0x72), 0x52), SelectorSequencePointer => Trailing<AttributeTag>],
     /// Multiplicity is 1-n
     [(Group::Unknown(0x72), 0x54), SelectorSequencePointerPrivateCreator => Delimited<LongString>],
     [(Group::Unknown(0x72), 0x56), SelectorAttributePrivateCreator => LongString],
@@ -4632,7 +4632,7 @@ predefined_tags! {
     /// Multiplicity is 1-n
     [(Group::Unknown(0x72), 0x5f), SelectorASValue => Delimited<AgeString>],
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x72), 0x60), SelectorATValue => Delimited<AttributeTag>],
+    [(Group::Unknown(0x72), 0x60), SelectorATValue => Trailing<AttributeTag>],
     /// Multiplicity is 1-n
     [(Group::Unknown(0x72), 0x61), SelectorDAValue => Delimited<Date>],
     /// Multiplicity is 1-n
@@ -4930,7 +4930,7 @@ predefined_tags! {
     [(Group::Unknown(0x400), 0x10), MACCalculationTransferSyntaxUID => UniqueIdentifier],
     [(Group::Unknown(0x400), 0x15), MACAlgorithm => CodeString],
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x400), 0x20), DataElementsSigned => Delimited<AttributeTag>],
+    [(Group::Unknown(0x400), 0x20), DataElementsSigned => Trailing<AttributeTag>],
     [(Group::Unknown(0x400), 0x100), DigitalSignatureUID => UniqueIdentifier],
     [(Group::Unknown(0x400), 0x105), DigitalSignatureDateTime => DateTime],
     [(Group::Unknown(0x400), 0x110), CertificateType => CodeString],
@@ -5121,7 +5121,7 @@ predefined_tags! {
     [(Group::Unknown(0x2200), 0xc), RequestedMediaApplicationProfile => LongString],
     [(Group::Unknown(0x2200), 0xd), ReferencedStorageMediaSequence => ItemSequence],
     /// Multiplicity is 1-n
-    [(Group::Unknown(0x2200), 0xe), FailureAttributes => Delimited<AttributeTag>],
+    [(Group::Unknown(0x2200), 0xe), FailureAttributes => Trailing<AttributeTag>],
     [(Group::Unknown(0x2200), 0xf), AllowLossyCompression => CodeString],
     [(Group::Unknown(0x2200), 0x20), RequestPriority => CodeString],
     [(Group::Unknown(0x3002), 0x2), RTImageLabel => ShortString],
@@ -6617,7 +6617,7 @@ predefined_tags! {
     [(@<group> Group::Unknown(0x6000..=0x60ff), 0x63), OverlayCompressionDescription => CodeString],
     /// NOTE: RET (2007)
     /// Multiplicity is 1-n
-    [(@<group> Group::Unknown(0x6000..=0x60ff), 0x66), OverlayCompressionStepPointers => Delimited<AttributeTag>],
+    [(@<group> Group::Unknown(0x6000..=0x60ff), 0x66), OverlayCompressionStepPointers => Trailing<AttributeTag>],
     /// NOTE: RET (2007)
     [(@<group> Group::Unknown(0x6000..=0x60ff), 0x68), OverlayRepeatInterval => UnsignedShort],
     /// NOTE: RET (2007)
@@ -6635,7 +6635,7 @@ predefined_tags! {
     [(@<group> Group::Unknown(0x6000..=0x60ff), 0x802), OverlayNumberOfTables => UnsignedShort],
     /// NOTE: RET (2007)
     /// Multiplicity is 1-n
-    [(@<group> Group::Unknown(0x6000..=0x60ff), 0x803), OverlayCodeTableLocation => Delimited<AttributeTag>],
+    [(@<group> Group::Unknown(0x6000..=0x60ff), 0x803), OverlayCodeTableLocation => Trailing<AttributeTag>],
     /// NOTE: RET (2007)
     [(@<group> Group::Unknown(0x6000..=0x60ff), 0x804), OverlayBitsForCodeWord => UnsignedShort],
     [(@<group> Group::Unknown(0x6000..=0x60ff), 0x1001), OverlayActivationLayer => CodeString],
