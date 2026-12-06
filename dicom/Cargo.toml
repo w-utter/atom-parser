@@ -1,0 +1,21 @@
+[package]
+name = "dicom"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+store_unknown_fields = []
+std = ["atom-parser/std"]
+
+[dev-dependencies]
+tokio-stream = "0.1"
+
+# used for generating the dicom dictionary
+reqwest = { version = "0.12", features = ["blocking"] }
+scraper = "0.20"
+
+[dependencies]
+atom-parser = { path = "../atom-parser", features = ["provided_readers", "alloc"] }
+
+# only for async runtime and for `StreamExt`
+tokio = {version = "1.53", features = ["rt", "macros", "fs"]}
