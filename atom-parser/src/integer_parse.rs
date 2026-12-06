@@ -44,20 +44,11 @@ impl<P: Options, O, R, T, const N: usize> TakeReader<P, R> for IntegerParse<P, O
     }
 }
 
-macro_rules! parse_integers {
+macro_rules! parse_num {
     ($($i:ty),*,) => {
         $(
-
             impl Parsed for $i {
                 type Output<O> = $i;
-            }
-
-            impl Parsed for core::num::NonZero<$i> {
-                type Output<O> = core::num::NonZero<$i>;
-            }
-
-            impl Parsed for Option<core::num::NonZero<$i>> {
-                type Output<O> = Option<core::num::NonZero<$i>>;
             }
 
             impl <O: Offset> Parse<O> for $i {
@@ -71,20 +62,6 @@ macro_rules! parse_integers {
                     } else {
                         <$i>::from_le_bytes(buf)
                     })
-                }
-            }
-
-            impl <O: Offset> Parse<O> for core::num::NonZero<$i> {
-                fn parse<T: Reader<O>, P: Options>(reader: &mut T, options: P) -> Result<Self, ParseError> {
-                    let num = <$i as Parse<O>>::parse(reader, options)?;
-                    core::num::NonZero::new(num).ok_or(ParseError::NonNonZeroInteger)
-                }
-            }
-
-            impl <O: Offset> Parse<O> for Option<core::num::NonZero<$i>> {
-                fn parse<T: Reader<O>, P: Options>(reader: &mut T, options: P) -> Result<Self, ParseError> {
-                    let num = <$i as Parse<O>>::parse(reader, options)?;
-                    Ok(core::num::NonZero::new(num))
                 }
             }
 
@@ -123,6 +100,37 @@ macro_rules! parse_integers {
                     }
                 }
             }
+        )*
+    }
+}
+
+macro_rules! parse_integers {
+    ($($i:ty),*,) => {
+        parse_num!{
+            $($i,)*
+        }
+        $(
+            impl Parsed for core::num::NonZero<$i> {
+                type Output<O> = core::num::NonZero<$i>;
+            }
+
+            impl Parsed for Option<core::num::NonZero<$i>> {
+                type Output<O> = Option<core::num::NonZero<$i>>;
+            }
+
+            impl <O: Offset> Parse<O> for core::num::NonZero<$i> {
+                fn parse<T: Reader<O>, P: Options>(reader: &mut T, options: P) -> Result<Self, ParseError> {
+                    let num = <$i as Parse<O>>::parse(reader, options)?;
+                    core::num::NonZero::new(num).ok_or(ParseError::NonNonZeroInteger)
+                }
+            }
+
+            impl <O: Offset> Parse<O> for Option<core::num::NonZero<$i>> {
+                fn parse<T: Reader<O>, P: Options>(reader: &mut T, options: P) -> Result<Self, ParseError> {
+                    let num = <$i as Parse<O>>::parse(reader, options)?;
+                    Ok(core::num::NonZero::new(num))
+                }
+            }
 
             impl <O: Offset + Unpin> AsyncParse<O> for core::num::NonZero<$i> {
                 type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = NonzeroIntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }>;
@@ -158,6 +166,10 @@ macro_rules! parse_integers {
 parse_integers! {
     u8, u16, u32, u64, u128,
     i8, i16, i32, i64, i128,
+}
+
+parse_num! {
+    f32, f64,
 }
 
 // bool is treated as a special case of u8,
