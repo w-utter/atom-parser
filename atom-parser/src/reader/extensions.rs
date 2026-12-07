@@ -1,4 +1,4 @@
-use crate::{CombinedHasher, IoError, Offset, PollReader, Reader, SwapOffsets};
+use crate::{CombinedHasher, IoError, Offset, PollReader, Readable, Reader, SwapOffsets};
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
@@ -33,14 +33,16 @@ mod backtrack_reader {
         }
     }
 
-    impl<O: Offset, R: Reader<O>> Reader<O> for BacktrackReader<O, R> {
+    impl<O, R: Readable<O> + SwapOffsets<O>> Readable<O> for BacktrackReader<O, R> {
         fn remaining_size(&self) -> O {
             self.reader.remaining_size()
         }
         fn offset(&self) -> O {
             self.reader.offset()
         }
+    }
 
+    impl<O: Offset, R: Reader<O>> Reader<O> for BacktrackReader<O, R> {
         fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
             self.reader.read(bytes)
         }
@@ -183,14 +185,6 @@ mod backtrack_reader {
             Pin::new(&mut self.reader).poll_seek_complete_with_hash(cx, hasher)
         }
 
-        fn offset(&self) -> O {
-            self.reader.offset()
-        }
-
-        fn remaining_size(&self) -> O {
-            self.reader.remaining_size()
-        }
-
         #[cfg(feature = "alloc")]
         fn poll_read_extent<A: alloc::alloc::Allocator>(
             mut self: Pin<&mut Self>,
@@ -235,17 +229,18 @@ mod trailing_reader {
         }
     }
 
-    impl<O: Offset, R: Reader<O>> Reader<O> for TrailingReader<O, R> {
+    impl<O: Offset, R: Readable<O>> Readable<O> for TrailingReader<O, R> {
         fn remaining_size(&self) -> O {
             self.max_offset
                 .checked_sub(&self.reader.offset())
                 .unwrap_or(O::ZERO)
         }
-
         fn offset(&self) -> O {
             self.reader.offset()
         }
+    }
 
+    impl<O: Offset, R: Reader<O>> Reader<O> for TrailingReader<O, R> {
         fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
             let res: Result<O, _> = bytes.len().try_into();
             match res {
@@ -480,16 +475,6 @@ mod trailing_reader {
             Pin::new(&mut self.reader).poll_seek_complete_with_hash(cx, hasher)
         }
 
-        fn offset(&self) -> O {
-            self.reader.offset()
-        }
-
-        fn remaining_size(&self) -> O {
-            self.max_offset
-                .checked_sub(&self.reader.offset())
-                .unwrap_or(O::ZERO)
-        }
-
         #[cfg(feature = "alloc")]
         fn poll_read_extent<A: alloc::alloc::Allocator>(
             mut self: Pin<&mut Self>,
@@ -549,14 +534,16 @@ mod error_detection_reader {
         }
     }
 
-    impl<H: crate::Hasher, O: Offset, R: Reader<O>> Reader<O> for ErrorDetectionReader<H, R> {
+    impl<H, O, R: Readable<O>> Readable<O> for ErrorDetectionReader<H, R> {
         fn remaining_size(&self) -> O {
             self.reader.remaining_size()
         }
         fn offset(&self) -> O {
             self.reader.offset()
         }
+    }
 
+    impl<H: crate::Hasher, O: Offset, R: Reader<O>> Reader<O> for ErrorDetectionReader<H, R> {
         fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
             self.reader.read_with_hash(bytes, &mut self.hasher)
         }
@@ -724,14 +711,6 @@ mod error_detection_reader {
             let mut hasher = hasher;
             let mut combined = CombinedHasher::combine_hashes(&mut hasher, hash);
             Pin::new(reader).poll_seek_complete_with_hash(cx, &mut combined)
-        }
-
-        fn offset(&self) -> O {
-            self.reader.offset()
-        }
-
-        fn remaining_size(&self) -> O {
-            self.reader.remaining_size()
         }
 
         #[cfg(feature = "alloc")]

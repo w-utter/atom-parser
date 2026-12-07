@@ -779,7 +779,7 @@ impl AtomField {
                             match _tag {
                                 #(#sync_parse)*
                                 missed => {
-                                    let extent = ::#KRATE::reader::Reader::extent(&reader);
+                                    let extent = ::#KRATE::reader::Readable::extent(&reader);
                                     ::#KRATE::reader::Reader::seek_remaining(&mut reader)?;
                                     #mod_name :: #tagged_name::Unsupported(::#KRATE::children::UnknownChild::new(missed, extent))
                                 }
@@ -1012,8 +1012,8 @@ impl AtomField {
                                             *self = match atom.fcc {
                                                 #(#async_parse)*
                                                 u => {
-                                                    let extent = #KRATE::reader::PollReader::extent(&reader);
-                                                    let rest = ::#KRATE::reader::PollReader::remaining_size(&reader);
+                                                    let extent = #KRATE::reader::Readable::extent(&reader);
+                                                    let rest = ::#KRATE::reader::Readable::remaining_size(&reader);
                                                     Self::Seek(Child::Unsupported(::#KRATE::children::UnknownChild::new(u, extent)), ::#KRATE::reader::AsyncSeek::seek(reader, rest), opts)
                                                 }
                                             };
@@ -1038,7 +1038,7 @@ impl AtomField {
                                         Ok(match atom.fcc {
                                             #(#sync_parse)*
                                             missed => {
-                                                let extent = ::#KRATE::reader::Reader::extent(&reader);
+                                                let extent = ::#KRATE::reader::Readable::extent(&reader);
                                                 ::#KRATE::reader::Reader::seek_remaining(&mut reader)?;
                                                 Child::Unsupported(::#KRATE::children::UnknownChild::new(missed, extent))
                                             }
@@ -2573,15 +2573,9 @@ fn reader_from_lengths(
                 .unwrap_or(quote!(reader))
         };
 
-        let reader_trait = if sync {
-            quote!(::#KRATE::reader::Reader::<__Offset>)
-        } else {
-            quote!(::#KRATE::reader::PollReader::<__Offset>)
-        };
-
         quote! {
             {
-                let offset = #reader_trait ::offset(&reader);
+                let offset = ::#KRATE::reader::Readable::offset(&reader);
                 let size: __Offset = #len
                     .try_into()
                     .map_err(|_| ::#KRATE::error::ParseError::IntegerConversion(::#KRATE::error::TryFromIntError))?;
@@ -2835,8 +2829,8 @@ impl FieldKind<'_> {
                         match _tag {
                             #(#async_parse)*
                             missed => {
-                                let extent = ::#KRATE::reader::PollReader::extent(&reader);
-                                let rest = ::#KRATE::reader::PollReader::remaining_size(&reader);
+                                let extent = ::#KRATE::reader::Readable::extent(&reader);
+                                let rest = ::#KRATE::reader::Readable::remaining_size(&reader);
                                 #mod_name #parse_name ::Seek(#mod_name #tagged_name::Unsupported(::#KRATE::children::UnknownChild::new(missed, extent)), ::#KRATE::reader::AsyncSeek::seek(reader, rest), opts)
                             }
                         }

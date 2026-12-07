@@ -1,8 +1,6 @@
 use crate::{IoError, Offset, SwapOffsets};
 
-pub trait Reader<O: Offset>: SwapOffsets<O> {
-    fn remaining_size(&self) -> O;
-    fn offset(&self) -> O;
+pub trait Reader<O: Offset>: SwapOffsets<O> + super::Readable<O> {
     fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError>;
     // reads a cstr and returns its length (not including nul)
     // and advances the cursor after the string
@@ -39,12 +37,6 @@ pub trait Reader<O: Offset>: SwapOffsets<O> {
 
     fn seek_remaining(&mut self) -> Result<(), IoError> {
         self.seek(self.remaining_size())
-    }
-
-    fn extent(&self) -> crate::Extent<O, O> {
-        let len = self.remaining_size();
-        let offset = self.offset();
-        crate::Extent { offset, len }
     }
 
     #[cfg(feature = "alloc")]
@@ -100,14 +92,6 @@ pub trait Reader<O: Offset>: SwapOffsets<O> {
 }
 
 impl<'a, O: Offset, R: Reader<O>> Reader<O> for &'a mut R {
-    fn remaining_size(&self) -> O {
-        R::remaining_size(self)
-    }
-
-    fn offset(&self) -> O {
-        R::offset(self)
-    }
-
     fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
         R::read(self, bytes)
     }

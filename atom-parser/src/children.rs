@@ -1,6 +1,6 @@
 use crate::{
     AsyncIterState, AsyncIterator, AsyncParse, BacktrackReader, FourCC, Offset, Options, Parse,
-    ParseError, Parsed, PollReader, Reader, SwapOffsets, TakeReader, TrailingReader,
+    ParseError, Parsed, PollReader, Readable, Reader, SwapOffsets, TakeReader, TrailingReader,
     impl_take_reader,
 };
 
@@ -137,7 +137,7 @@ mod async_impl {
             let max_offset = offset.add(*size);
             let reader =
                 BacktrackReader::new(TrailingReader::new(reader, max_offset), children.offset);
-            let remaining = PollReader::remaining_size(&reader);
+            let remaining = Readable::remaining_size(&reader);
 
             let state = if remaining > O::ZERO {
                 AsyncIterState::Iterating(C::create_fut(reader, opts))

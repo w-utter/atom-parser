@@ -11,6 +11,37 @@ pub mod provided;
 #[cfg(all(feature = "provided_readers", feature = "alloc"))]
 pub use provided::InMemoryReader;
 
+pub trait Readable<O> {
+    fn offset(&self) -> O;
+    fn remaining_size(&self) -> O;
+
+    fn extent(&self) -> crate::Extent<O, O> {
+        let offset = self.offset();
+        let len = self.remaining_size();
+        crate::Extent { offset, len }
+    }
+}
+
+impl<'a, O, R: Readable<O>> Readable<O> for &'a R {
+    fn offset(&self) -> O {
+        R::offset(self)
+    }
+
+    fn remaining_size(&self) -> O {
+        R::remaining_size(self)
+    }
+}
+
+impl<'a, O, R: Readable<O>> Readable<O> for &'a mut R {
+    fn offset(&self) -> O {
+        R::offset(self)
+    }
+
+    fn remaining_size(&self) -> O {
+        R::remaining_size(self)
+    }
+}
+
 #[cfg(all(feature = "provided_readers", feature = "std", unix))]
 pub use provided::{AsyncFileReader, FileReader};
 

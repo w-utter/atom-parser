@@ -424,7 +424,7 @@ impl ChildList {
             }
         } else {
             quote! {
-                let rest = ::#KRATE::reader::PollReader::remaining_size(&reader);
+                let rest = ::#KRATE::reader::Readable::remaining_size(&reader);
                 *self = Self::Seek(child, ::#KRATE::reader::AsyncSeek::seek(reader, rest), opts);
             }
         };
