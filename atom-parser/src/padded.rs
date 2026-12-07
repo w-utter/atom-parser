@@ -1,6 +1,6 @@
 use crate::{
-    AsyncParse, AsyncSeek, Offset, Options, Parse, ParseError, Parsed, PollReader, Reader,
-    TakeReader, TrailingReader, TryFromIntError, impl_take_reader,
+    AsyncParse, AsyncSeek, Offset, Options, Parse, ParseError, Parsed, PollReader, Readable,
+    Reader, TakeReader, TrailingReader, TryFromIntError, impl_take_reader,
 };
 
 pub struct Padded<O, S, T> {

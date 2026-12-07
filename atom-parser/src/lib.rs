@@ -27,7 +27,7 @@ pub use reader::InMemoryReader;
 #[cfg(all(feature = "provided_readers", feature = "std", unix))]
 pub use reader::{AsyncFileReader, FileReader};
 pub use reader::{
-    AsyncReadCstr, AsyncReader, AsyncSeek, BacktrackReader, Offset, PollReader, Reader,
+    AsyncReadCstr, AsyncReader, AsyncSeek, BacktrackReader, Offset, PollReader, Readable, Reader,
     SwapOffsets, TakeReader, TrailingReader,
 };
 pub mod parse_options;

@@ -1,6 +1,6 @@
 use crate::{
     AsyncParse, AsyncSeek, AtomHeader, FourCC, Offset, Options, Parse, ParseError, Parsed,
-    PollReader, Reader, TakeReader, TrailingReader, TryFromIntError, impl_take_reader,
+    PollReader, Readable, Reader, TakeReader, TrailingReader, TryFromIntError, impl_take_reader,
 };
 
 // an atom with an unknown FCC but known contents
@@ -143,7 +143,7 @@ where
                             }
                         };
 
-                        let rest = PollReader::remaining_size(&reader);
+                        let rest = Readable::remaining_size(&reader);
                         *self = Self::Seek(header, content, AsyncSeek::seek(reader, rest), opts);
                     }
                 },

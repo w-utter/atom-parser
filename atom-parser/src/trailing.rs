@@ -1,6 +1,6 @@
 use crate::{
     AsyncIterState, AsyncIterator, AsyncParse, BacktrackReader, Extent, NullTerminated, Offset,
-    Options, Parse, ParseError, Parsed, PollReader, Reader, SwapOffsets, TakeReader,
+    Options, Parse, ParseError, Parsed, PollReader, Readable, Reader, SwapOffsets, TakeReader,
     TrailingReader, TryFromIntError,
 };
 
@@ -297,7 +297,7 @@ where
         let max_offset = offset.add(size);
         let reader = BacktrackReader::new(TrailingReader::new(reader, max_offset), *offset);
 
-        let state = if PollReader::remaining_size(&reader) > O::ZERO {
+        let state = if Readable::remaining_size(&reader) > O::ZERO {
             AsyncIterState::Iterating(T::create_fut(reader, opts))
         } else {
             AsyncIterState::Done(reader, opts)
@@ -310,7 +310,7 @@ where
         let max_offset = offset + len;
         let reader = BacktrackReader::new(TrailingReader::new(reader, max_offset), offset);
 
-        let state = if PollReader::remaining_size(&reader) > O::ZERO {
+        let state = if Readable::remaining_size(&reader) > O::ZERO {
             AsyncIterState::Iterating(T::create_fut(reader, opts))
         } else {
             AsyncIterState::Done(reader, opts)

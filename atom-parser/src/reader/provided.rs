@@ -1,6 +1,6 @@
 #[cfg(feature = "alloc")]
 mod in_memory {
-    use crate::{IoError, PollReader, Reader, SwapOffsets};
+    use crate::{IoError, PollReader, Readable, Reader, SwapOffsets};
 
     pub enum Bytes<'a, A: alloc::alloc::Allocator = alloc::alloc::Global> {
         Borrowed(&'a [u8]),
@@ -54,7 +54,7 @@ mod in_memory {
         }
     }
 
-    impl Reader<usize> for InMemoryReader<'_> {
+    impl Readable<usize> for InMemoryReader<'_> {
         fn remaining_size(&self) -> usize {
             self.bytes
                 .bytes()
@@ -62,13 +62,14 @@ mod in_memory {
                 .checked_sub(self.offset)
                 .unwrap_or_default()
         }
-
         fn offset(&self) -> usize {
             core::cmp::min(self.offset, self.bytes.bytes().len())
         }
+    }
 
+    impl Reader<usize> for InMemoryReader<'_> {
         fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
-            let remaining = Reader::remaining_size(self);
+            let remaining = Readable::remaining_size(self);
             if remaining < bytes.len() {
                 return Err(IoError::UnexpectedEndOfData);
             }
@@ -78,7 +79,7 @@ mod in_memory {
         }
 
         fn seek(&mut self, amt: usize) -> Result<(), IoError> {
-            let remaining = Reader::remaining_size(self);
+            let remaining = Readable::remaining_size(self);
             if amt > remaining {
                 return Err(IoError::UnexpectedEndOfData);
             }
@@ -188,7 +189,7 @@ mod in_memory {
             _: &mut core::task::Context<'_>,
             buf: &mut [u8],
         ) -> core::task::Poll<Result<(), IoError>> {
-            let remaining = PollReader::remaining_size(&*self);
+            let remaining = Readable::remaining_size(&*self);
             if remaining < buf.len() {
                 return core::task::Poll::Ready(Err(IoError::UnexpectedEndOfData));
             }
@@ -248,7 +249,7 @@ mod in_memory {
             _: &mut core::task::Context<'_>,
             amt: usize,
         ) -> Result<(), IoError> {
-            let remaining = PollReader::remaining_size(&*self);
+            let remaining = Readable::remaining_size(&*self);
             if amt > remaining {
                 return Err(IoError::UnexpectedEndOfData);
             }
@@ -262,17 +263,6 @@ mod in_memory {
             _: &mut core::task::Context<'_>,
         ) -> core::task::Poll<Result<(), IoError>> {
             core::task::Poll::Ready(Ok(()))
-        }
-
-        fn offset(&self) -> usize {
-            core::cmp::min(self.offset, self.bytes.bytes().len())
-        }
-        fn remaining_size(&self) -> usize {
-            self.bytes
-                .bytes()
-                .len()
-                .checked_sub(self.offset)
-                .unwrap_or_default()
         }
 
         #[cfg(feature = "alloc")]
@@ -350,7 +340,7 @@ pub use in_memory::*;
 
 #[cfg(all(feature = "std", unix))]
 mod file_backed {
-    use crate::{IoError, PollReader, Reader, SwapOffsets};
+    use crate::{IoError, PollReader, Readable, Reader, SwapOffsets};
 
     pub struct FileReader<F, const N: usize> {
         fd: F,
@@ -408,7 +398,7 @@ mod file_backed {
         }
     }
 
-    impl<F: core::borrow::Borrow<std::fs::File>, const N: usize> Reader<u64> for FileReader<F, N> {
+    impl<F, const N: usize> Readable<u64> for FileReader<F, N> {
         fn remaining_size(&self) -> u64 {
             self.file_len
                 .checked_sub(
@@ -416,16 +406,17 @@ mod file_backed {
                 )
                 .unwrap_or_default()
         }
-
         fn offset(&self) -> u64 {
             core::cmp::min(
                 self.file_offset + self.buffer_offset.map(|ofs| ofs as u64).unwrap_or_default(),
                 self.file_len,
             )
         }
+    }
 
+    impl<F: core::borrow::Borrow<std::fs::File>, const N: usize> Reader<u64> for FileReader<F, N> {
         fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
-            let remaining = Reader::remaining_size(self);
+            let remaining = Readable::remaining_size(self);
             if remaining < bytes.len() as u64 {
                 return Err(IoError::UnexpectedEndOfData);
             }
@@ -488,7 +479,7 @@ mod file_backed {
             }
 
             loop {
-                let remaining = Reader::remaining_size(self);
+                let remaining = Readable::remaining_size(self);
                 let read_buf = &mut self.buffer[..core::cmp::min(remaining as usize, N)];
 
                 use std::os::unix::fs::FileExt;
@@ -562,7 +553,7 @@ mod file_backed {
             }
 
             loop {
-                let remaining = Reader::remaining_size(self);
+                let remaining = Readable::remaining_size(self);
                 let read_buf = &mut self.buffer[..core::cmp::min(remaining as usize, N)];
 
                 use std::os::unix::fs::FileExt;
@@ -606,7 +597,7 @@ mod file_backed {
         }
 
         fn seek(&mut self, amt: u64) -> Result<(), IoError> {
-            let remaining = Reader::remaining_size(self);
+            let remaining = Readable::remaining_size(self);
             if amt > remaining {
                 return Err(IoError::UnexpectedEndOfData);
             }
@@ -689,7 +680,7 @@ mod file_backed {
             mut amt: u64,
             hasher: &mut H,
         ) -> Result<(), IoError> {
-            let remaining = Reader::remaining_size(self);
+            let remaining = Readable::remaining_size(self);
             if amt > remaining {
                 return Err(IoError::UnexpectedEndOfData);
             }
@@ -795,6 +786,23 @@ mod file_backed {
         }
     }
 
+    impl<F, const N: usize> Readable<u64> for AsyncFileReader<F, N> {
+        fn remaining_size(&self) -> u64 {
+            self.file_len
+                .checked_sub(
+                    self.file_offset + self.buffer_offset.map(|ofs| ofs as u64).unwrap_or_default(),
+                )
+                .unwrap_or_default()
+        }
+
+        fn offset(&self) -> u64 {
+            core::cmp::min(
+                self.file_offset + self.buffer_offset.map(|ofs| ofs as u64).unwrap_or_default(),
+                self.file_len,
+            )
+        }
+    }
+
     impl<const N: usize> PollReader<u64> for AsyncFileReader<std::sync::Arc<std::fs::File>, N> {
         fn poll_read(
             mut self: core::pin::Pin<&mut Self>,
@@ -829,7 +837,7 @@ mod file_backed {
                 }
             }
 
-            let remaining = PollReader::remaining_size(&*self);
+            let remaining = Readable::remaining_size(&*self);
             if remaining < buf.len() as u64 {
                 return core::task::Poll::Ready(Err(IoError::UnexpectedEndOfData));
             }
@@ -970,7 +978,7 @@ mod file_backed {
             _: &mut core::task::Context<'_>,
             amt: u64,
         ) -> Result<(), IoError> {
-            let remaining = PollReader::remaining_size(&*self);
+            let remaining = Readable::remaining_size(&*self);
             if amt > remaining {
                 return Err(IoError::UnexpectedEndOfData);
             }
@@ -994,21 +1002,6 @@ mod file_backed {
             _: &mut core::task::Context<'_>,
         ) -> core::task::Poll<Result<(), IoError>> {
             core::task::Poll::Ready(Ok(()))
-        }
-
-        fn offset(&self) -> u64 {
-            core::cmp::min(
-                self.file_offset + self.buffer_offset.map(|ofs| ofs as u64).unwrap_or_default(),
-                self.file_len,
-            )
-        }
-
-        fn remaining_size(&self) -> u64 {
-            self.file_len
-                .checked_sub(
-                    self.file_offset + self.buffer_offset.map(|ofs| ofs as u64).unwrap_or_default(),
-                )
-                .unwrap_or_default()
         }
 
         #[cfg(feature = "alloc")]
@@ -1240,7 +1233,7 @@ mod file_backed {
             amt: u64,
             hasher: &mut H,
         ) -> Result<(), IoError> {
-            let remaining = PollReader::remaining_size(&*self);
+            let remaining = Readable::remaining_size(&*self);
             if amt > remaining {
                 return Err(IoError::UnexpectedEndOfData);
             }

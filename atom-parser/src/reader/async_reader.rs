@@ -7,7 +7,7 @@ use pin_project::pin_project;
 /// the backing reader for an async reader
 /// e.g anything that implements pollreader
 /// also implements asyncreader
-pub trait PollReader<O: Offset> {
+pub trait PollReader<O: Offset>: super::Readable<O> {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -64,15 +64,6 @@ pub trait PollReader<O: Offset> {
         cx: &mut Context<'_>,
         hasher: &mut H,
     ) -> Poll<Result<(), IoError>>;
-
-    fn offset(&self) -> O;
-    fn remaining_size(&self) -> O;
-
-    fn extent(&self) -> crate::Extent<O, O> {
-        let offset = self.offset();
-        let len = self.remaining_size();
-        crate::Extent { offset, len }
-    }
 
     #[cfg(feature = "alloc")]
     fn poll_read_extent<A: alloc::alloc::Allocator>(
@@ -263,14 +254,6 @@ impl<'a, O: Offset, R: Unpin + PollReader<O>> PollReader<O> for &'a mut R {
         cx: &mut Context<'_>,
     ) -> Poll<Result<(), IoError>> {
         Pin::new(&mut **self).poll_seek_complete(cx)
-    }
-
-    fn offset(&self) -> O {
-        R::offset(self)
-    }
-
-    fn remaining_size(&self) -> O {
-        R::remaining_size(self)
     }
 
     #[cfg(feature = "alloc")]
