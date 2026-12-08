@@ -69,6 +69,9 @@ pub use character_code::CharacterCode;
 pub mod hash;
 pub use hash::{CombinedHasher, FullHasher, Hasher};
 
+pub mod varint;
+pub use varint::{Varint, ZigZag};
+
 pub use atom_parser_derive::make_atom;
 pub use futures_core::Stream as AsyncIterator;
 
