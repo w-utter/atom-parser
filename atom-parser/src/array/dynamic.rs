@@ -17,9 +17,9 @@ macro_rules! impl_array_size {
             }
         )*
 
-        pub trait TryFromArraySize: $(TryFrom<$i>+)+ {}
+        pub trait TryFromArraySize: $(TryFrom<$i> + TryInto<$i>+)+ {}
 
-        impl  <T: $(TryFrom<$i>+)+> TryFromArraySize for T { }
+        impl  <T: $(TryFrom<$i> + TryInto<$i>+)+> TryFromArraySize for T { }
     }
 }
 
