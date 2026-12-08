@@ -476,7 +476,7 @@ impl AtomField {
             AtomFieldKind::Children { size_ty, kind, .. } => match (kind, size_ty) {
                 (ChildrenKind::Atom, Some(size_ty)) => {
                     quote! {
-                        pub children: ::#KRATE::children::SizedChildren<__Offset, #size_ty, #mod_name Child>
+                        pub children: ::#KRATE::children::SizedChildren<__Offset, <#size_ty as ::#KRATE::parse::Parsed>::Output<__Offset>, #mod_name Child>
                     }
                 }
                 (ChildrenKind::Atom, None) => {
@@ -2091,7 +2091,7 @@ impl StructFieldAttr {
                     match specified_len {
                         SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
                             quote! {
-                                pub #name: ::#KRATE::trailing::Trailing<__Offset, #ty, #len_ty>
+                                pub #name: ::#KRATE::trailing::Trailing<__Offset, #ty, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>
                             }
                         }
                         SpecifiedLen::FromPredicate(_) => {
@@ -2102,7 +2102,7 @@ impl StructFieldAttr {
                     }
                 } else if let Some(PayloadLength { ty: len_ty, .. }) = payload_len {
                     quote! {
-                        pub #name: ::#KRATE::trailing::Trailing<__Offset, #ty, #len_ty>
+                        pub #name: ::#KRATE::trailing::Trailing<__Offset, #ty, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>
                     }
                 } else {
                     quote! {
@@ -2115,7 +2115,7 @@ impl StructFieldAttr {
                     match specified_len {
                         SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
                             quote! {
-                                pub #name: ::#KRATE::payload::Payload<__Offset, #len_ty>
+                                pub #name: ::#KRATE::payload::Payload<__Offset, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>
                             }
                         }
                         SpecifiedLen::FromPredicate(_) => {
@@ -2126,7 +2126,7 @@ impl StructFieldAttr {
                     }
                 } else if let Some(PayloadLength { ty: len_ty, .. }) = payload_len {
                     quote! {
-                        pub #name: ::#KRATE::payload::Payload<__Offset, #len_ty>
+                        pub #name: ::#KRATE::payload::Payload<__Offset, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>
                     }
                 } else {
                     quote! {
@@ -3027,14 +3027,14 @@ pub fn prepare_fields_for_statemachine<'a>(
                         let display_ty = if let Some(specified_len) = len {
                             match specified_len {
                                 SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
-                                    quote!(::#KRATE::payload::Payload<__Offset, #len_ty>)
+                                    quote!(::#KRATE::payload::Payload<__Offset, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>>)
                                 }
                                 SpecifiedLen::FromPredicate(_) => {
                                     quote!(::#KRATE::payload::Payload<__Offset>)
                                 }
                             }
                         } else if let Some(PayloadLength { ty: len_ty,  ..}) = payload_len {
-                            quote!(::#KRATE::payload::Payload<__Offset, #len_ty>)
+                            quote!(::#KRATE::payload::Payload<__Offset, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>)
                         } else {
                             quote!(::#KRATE::payload::Payload)
                         };
@@ -3099,14 +3099,14 @@ pub fn prepare_fields_for_statemachine<'a>(
                         let display_ty = if let Some(specified_len ) = len {
                             match specified_len {
                                 SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
-                                    quote!(::#KRATE::trailing::Trailing<__Offset, #ty, #len_ty>)
+                                    quote!(::#KRATE::trailing::Trailing<__Offset, #ty, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>)
                                 }
                                 SpecifiedLen::FromPredicate(_) => {
                                     quote!(::#KRATE::trailing::Trailing<__Offset, #ty>)
                                 }
                             }
                         } else if let Some(PayloadLength { ty: len_ty, ..}) = payload_len {
-                            quote!(::#KRATE::trailing::Trailing<__Offset, #ty, #len_ty>)
+                            quote!(::#KRATE::trailing::Trailing<__Offset, #ty, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>)
                         } else {
                             quote!(::#KRATE::trailing::Trailing<__Offset, #ty>)
                         };
@@ -3511,7 +3511,7 @@ pub fn format_statemachine_fields(
                             if let Some(specified_len) = len {
                                 match specified_len {
                                     SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
-                                        quote!(#name: ::#KRATE::payload::PayloadParse<#options_ty, __Offset, #reader_ty, #len_ty>)
+                                        quote!(#name: ::#KRATE::payload::PayloadParse<#options_ty, __Offset, #reader_ty, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>)
                                     }
                                     SpecifiedLen::FromPredicate(LenFromPredicate {
                                         advance_after_predicate,
@@ -3525,7 +3525,7 @@ pub fn format_statemachine_fields(
                                 }
                             } else if let Some(PayloadLength { ty: len, .. }) = payload_len.as_ref()
                             {
-                                quote!(#name: ::#KRATE::payload::PayloadParse<#options_ty, __Offset, #reader_ty, #len>)
+                                quote!(#name: ::#KRATE::payload::PayloadParse<#options_ty, __Offset, #reader_ty, <#len as ::#KRATE::parse::Parsed>::Output<__Offset>>)
                             } else {
                                 quote!(#name: ::#KRATE::payload::PayloadParse<#options_ty, __Offset, #reader_ty>)
                             }
@@ -3540,7 +3540,7 @@ pub fn format_statemachine_fields(
                             if let Some(specified_len) = len {
                                 match specified_len {
                                     SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
-                                        quote!(#name: ::#KRATE::trailing::TrailingParse<#options_ty, __Offset, #reader_ty, #trailing_ty, #len_ty>)
+                                        quote!(#name: ::#KRATE::trailing::TrailingParse<#options_ty, __Offset, #reader_ty, #trailing_ty, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>)
                                     }
                                     SpecifiedLen::FromPredicate(LenFromPredicate {
                                         advance_after_predicate,
@@ -3588,7 +3588,7 @@ pub fn format_statemachine_fields(
 
                             ErrorDetection::format_with_reader_ty(
                                 reader_hash_ty,
-                                |reader_ty| quote!(#name: ::#KRATE::padded::AsyncPaddedParse<#options_ty, __Offset, #reader_ty, #len_ty, #ty>),
+                                |reader_ty| quote!(#name: ::#KRATE::padded::AsyncPaddedParse<#options_ty, __Offset, #reader_ty, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>, #ty>),
                             )
                         }
                     }
