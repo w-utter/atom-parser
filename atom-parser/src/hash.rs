@@ -1,4 +1,4 @@
-pub trait FullHasher: Default {
+pub trait FullHasher {
     type Hash;
     fn finish(self) -> Self::Hash;
     fn hash(&mut self, bytes: &[u8]);
