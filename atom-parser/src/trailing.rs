@@ -4,11 +4,20 @@ use crate::{
     TrailingReader, TryFromIntError,
 };
 
-#[derive(Debug)]
 pub struct Trailing<O, T, S = O> {
     offset: O,
     size: S,
     _pd: core::marker::PhantomData<T>,
+}
+
+impl<O: core::fmt::Debug, T, S: core::fmt::Debug> core::fmt::Debug for Trailing<O, T, S> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Trailing")
+            .field("offset", &self.offset)
+            .field("size", &self.size)
+            .field("_pd", &self._pd)
+            .finish()
+    }
 }
 
 impl<O: Offset, I: Parse<O>> Trailing<O, I> {
