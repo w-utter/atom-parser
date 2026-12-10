@@ -1,6 +1,6 @@
-use crate::{IoError, Offset, SwapOffsets};
+use crate::{IoError, Offset};
 
-pub trait Reader<O: Offset>: SwapOffsets<O> + super::Readable<O> {
+pub trait Reader<O: Offset>: super::Readable<O> {
     fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError>;
     // reads a cstr and returns its length (not including nul)
     // and advances the cursor after the string

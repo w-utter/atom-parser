@@ -256,7 +256,9 @@ impl<P, O: Offset, R: SwapOffsets<O> + Reader<O>, T> TrailingIterator<P, O, R, T
     }
 }
 
-impl<P: Options, O: Offset, T: Parse<O>, R: Reader<O>> Iterator for TrailingIterator<P, O, R, T> {
+impl<P: Options, O: Offset, T: Parse<O>, R: Reader<O> + SwapOffsets<O>> Iterator
+    for TrailingIterator<P, O, R, T>
+{
     type Item = Result<<T as Parsed>::Output<O>, ParseError>;
     fn next(&mut self) -> Option<Self::Item> {
         if self.reader.remaining_size() == O::ZERO {

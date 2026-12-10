@@ -220,7 +220,7 @@ fn dicom() {
         endianess: atom_parser::Endianess::Little,
         ..Default::default()
     };
-    use atom_parser::{Parse, Reader};
+    use atom_parser::{Parse, Readable};
     let dicom = DicomFile::parse(&mut r, &opts).unwrap();
     let mut r = atom_parser::BacktrackReader::from_extent(&mut r, dicom.data.extent());
     let mut ctx = TransferSyntaxCtx {
@@ -263,7 +263,7 @@ async fn dicom_async() {
         endianess: atom_parser::Endianess::Little,
         ..Default::default()
     };
-    use atom_parser::{AsyncParse, PollReader};
+    use atom_parser::{AsyncParse, Readable};
     let dicom = DicomFile::parse_async(&mut r, &opts).await.unwrap();
     let mut r = atom_parser::BacktrackReader::from_extent(&mut r, dicom.data.extent());
     let mut ctx = TransferSyntaxCtx {

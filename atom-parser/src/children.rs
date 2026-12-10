@@ -91,7 +91,9 @@ mod sync_impl {
         }
     }
 
-    impl<P: Options, O: Offset, R: Reader<O>, C: Parse<O>> Iterator for ChildrenIter<P, O, R, C> {
+    impl<P: Options, O: Offset, R: Reader<O> + SwapOffsets<O>, C: Parse<O>> Iterator
+        for ChildrenIter<P, O, R, C>
+    {
         type Item = Result<<C as Parsed>::Output<O>, ParseError>;
         fn next(&mut self) -> Option<Self::Item> {
             if self.reader.remaining_size() > O::ZERO {

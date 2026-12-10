@@ -300,7 +300,7 @@ impl<'a, O: Offset, R: Unpin + PollReader<O>> PollReader<O> for &'a mut R {
     }
 }
 
-pub trait AsyncReader<O: Offset>: SwapOffsets<O> + PollReader<O> + Unpin + Sized {
+pub trait AsyncReader<O: Offset>: PollReader<O> + Unpin + Sized {
     fn async_read<'a>(&'a mut self, bytes: &'a mut [u8]) -> AsyncRead<'a, &'a Self> {
         AsyncRead::read(self, bytes)
     }

@@ -42,7 +42,7 @@ mod backtrack_reader {
         }
     }
 
-    impl<O: Offset, R: Reader<O>> Reader<O> for BacktrackReader<O, R> {
+    impl<O: Offset, R: Reader<O> + SwapOffsets<O>> Reader<O> for BacktrackReader<O, R> {
         fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
             self.reader.read(bytes)
         }
@@ -525,12 +525,6 @@ mod error_detection_reader {
 
         pub fn reader(&mut self) -> &mut R {
             &mut self.reader
-        }
-    }
-
-    impl<H, O, S> SwapOffsets<O> for ErrorDetectionReader<H, S> {
-        fn swap_offsets(&mut self, _: &mut O) {
-            panic!("swap offsets cannot be used for error detection reader")
         }
     }
 

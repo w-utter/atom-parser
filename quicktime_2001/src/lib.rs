@@ -1077,11 +1077,11 @@ make_atom! {
 macro_rules! sample_description_impl {
     ($(($name:ident, $async_name:ident) => $desc:ident,)*) => {
         $(
-            pub fn $name <R: atom_parser::Reader<O>>(self, reader: R, opts: &atom_parser::ParseOptions) -> Result<$desc<O>, atom_parser::ParseError> {
+            pub fn $name <R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>>(self, reader: R, opts: &atom_parser::ParseOptions) -> Result<$desc<O>, atom_parser::ParseError> {
                 self.as_description(reader, opts)
             }
 
-            pub async fn $async_name <R: atom_parser::AsyncReader<O>>(self, reader: R, opts: &atom_parser::ParseOptions) -> Result<$desc<O>, atom_parser::ParseError> where O: Unpin {
+            pub async fn $async_name <R: atom_parser::AsyncReader<O> + atom_parser::SwapOffsets<O>>(self, reader: R, opts: &atom_parser::ParseOptions) -> Result<$desc<O>, atom_parser::ParseError> where O: Unpin {
                 self.as_description_async(reader, opts).await
             }
         )*
@@ -1089,7 +1089,7 @@ macro_rules! sample_description_impl {
 }
 
 impl<O: atom_parser::Offset> SampleDescriptionEntry<UnknownSampleDesciption, O> {
-    pub fn as_video_entry<R: atom_parser::Reader<O>>(
+    pub fn as_video_entry<R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>>(
         self,
         fourcc: FourCC,
         reader: R,
@@ -1098,7 +1098,9 @@ impl<O: atom_parser::Offset> SampleDescriptionEntry<UnknownSampleDesciption, O> 
         VideoSampleEntry::parse_from_unknown(self, fourcc, reader, opts)
     }
 
-    pub async fn as_video_entry_async<R: atom_parser::AsyncReader<O>>(
+    pub async fn as_video_entry_async<
+        R: atom_parser::AsyncReader<O> + atom_parser::SwapOffsets<O>,
+    >(
         self,
         fourcc: FourCC,
         reader: R,
@@ -1110,7 +1112,7 @@ impl<O: atom_parser::Offset> SampleDescriptionEntry<UnknownSampleDesciption, O> 
         VideoSampleEntry::parse_from_unknown_async(self, fourcc, reader, opts).await
     }
 
-    pub fn as_audio_entry<R: atom_parser::Reader<O>>(
+    pub fn as_audio_entry<R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>>(
         self,
         fourcc: FourCC,
         reader: R,
@@ -1119,7 +1121,9 @@ impl<O: atom_parser::Offset> SampleDescriptionEntry<UnknownSampleDesciption, O> 
         SoundSampleEntry::parse_from_unknown(self, fourcc, reader, opts)
     }
 
-    pub async fn as_audio_entry_async<R: atom_parser::AsyncReader<O>>(
+    pub async fn as_audio_entry_async<
+        R: atom_parser::AsyncReader<O> + atom_parser::SwapOffsets<O>,
+    >(
         self,
         fourcc: FourCC,
         reader: R,
@@ -1131,7 +1135,10 @@ impl<O: atom_parser::Offset> SampleDescriptionEntry<UnknownSampleDesciption, O> 
         SoundSampleEntry::parse_from_unknown_async(self, fourcc, reader, opts).await
     }
 
-    fn as_description<R: atom_parser::Reader<O>, T: atom_parser::Parse<O>>(
+    fn as_description<
+        R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>,
+        T: atom_parser::Parse<O>,
+    >(
         self,
         reader: R,
         opts: &atom_parser::ParseOptions,
@@ -1148,7 +1155,7 @@ impl<O: atom_parser::Offset> SampleDescriptionEntry<UnknownSampleDesciption, O> 
     }
 
     async fn as_description_async<
-        R: atom_parser::AsyncReader<O> + Unpin,
+        R: atom_parser::AsyncReader<O> + atom_parser::SwapOffsets<O> + Unpin,
         T: atom_parser::AsyncParse<O>,
     >(
         self,
@@ -1197,7 +1204,7 @@ impl<O: atom_parser::Offset> stsz::v0::SampleSizeV0<O> {
         }
     }
 
-    fn sample_size_from_offset<R: atom_parser::Reader<O>>(
+    fn sample_size_from_offset<R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>>(
         &self,
         start_offset: u32,
         frame_idx: u32,
@@ -1235,7 +1242,9 @@ impl<O: atom_parser::Offset> stsz::v0::SampleSizeV0<O> {
         }
     }
 
-    async fn sample_size_from_offset_async<R: atom_parser::AsyncReader<O>>(
+    async fn sample_size_from_offset_async<
+        R: atom_parser::AsyncReader<O> + atom_parser::SwapOffsets<O>,
+    >(
         &self,
         start_offset: u32,
         frame_idx: u32,
@@ -1361,7 +1370,7 @@ make_atom! {
 }
 
 impl<O: atom_parser::Offset> stsc::v0::SampleToChunkV0<O> {
-    pub fn get_frame_offset<R: atom_parser::Reader<O>>(
+    pub fn get_frame_offset<R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>>(
         &self,
         frame_idx: u32,
         chunk_offsets: &stco::v0::ChunkOffsetV0<O>,
@@ -1421,7 +1430,9 @@ impl<O: atom_parser::Offset> stsc::v0::SampleToChunkV0<O> {
         unreachable!()
     }
 
-    pub fn get_sample_offset_from_chunks<R: atom_parser::Reader<O>>(
+    pub fn get_sample_offset_from_chunks<
+        R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>,
+    >(
         frame_idx: u32,
         sample_offset: u32,
         chunk_count: u32,
@@ -1457,7 +1468,9 @@ impl<O: atom_parser::Offset> stsc::v0::SampleToChunkV0<O> {
         unreachable!()
     }
 
-    pub async fn get_frame_offset_async<R: atom_parser::AsyncReader<O>>(
+    pub async fn get_frame_offset_async<
+        R: atom_parser::AsyncReader<O> + atom_parser::SwapOffsets<O>,
+    >(
         &self,
         frame_idx: u32,
         chunk_offsets: &stco::v0::ChunkOffsetV0<O>,
@@ -1523,7 +1536,9 @@ impl<O: atom_parser::Offset> stsc::v0::SampleToChunkV0<O> {
         unreachable!()
     }
 
-    pub async fn get_sample_offset_from_chunks_async<R: atom_parser::AsyncReader<O>>(
+    pub async fn get_sample_offset_from_chunks_async<
+        R: atom_parser::AsyncReader<O> + atom_parser::SwapOffsets<O>,
+    >(
         frame_idx: u32,
         sample_offset: u32,
         chunk_count: u32,
@@ -2173,7 +2188,7 @@ impl<O: atom_parser::Offset> DiscoveredMediaInformation<O>
 where
     atom_parser::children::UnknownChild<O>: core::fmt::Debug,
 {
-    pub fn from_children<R: atom_parser::Reader<O>>(
+    pub fn from_children<R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>>(
         media_information: &MediaInformation<O>,
         mut r: R,
         opts: &atom_parser::ParseOptions,
@@ -2256,7 +2271,9 @@ where
         )
     }
 
-    pub async fn from_children_async<R: atom_parser::AsyncReader<O> + Unpin>(
+    pub async fn from_children_async<
+        R: atom_parser::AsyncReader<O> + atom_parser::SwapOffsets<O> + Unpin,
+    >(
         media_information: &MediaInformation<O>,
         mut r: R,
         opts: &atom_parser::ParseOptions,
@@ -2432,7 +2449,7 @@ pub struct SoundSampleEntry<O = usize> {
 }
 
 impl<O: atom_parser::Offset> SoundSampleEntry<O> {
-    pub fn parse_from_unknown<R: atom_parser::Reader<O>>(
+    pub fn parse_from_unknown<R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>>(
         unknown: SampleDescriptionEntry<UnknownSampleDesciption, O>,
         fourcc: FourCC,
         mut reader: R,
@@ -2449,7 +2466,9 @@ impl<O: atom_parser::Offset> SoundSampleEntry<O> {
         Ok(Self { entry, codec })
     }
 
-    pub async fn parse_from_unknown_async<R: atom_parser::AsyncReader<O>>(
+    pub async fn parse_from_unknown_async<
+        R: atom_parser::AsyncReader<O> + atom_parser::SwapOffsets<O>,
+    >(
         unknown: SampleDescriptionEntry<UnknownSampleDesciption, O>,
         fourcc: FourCC,
         mut reader: R,
@@ -2499,7 +2518,7 @@ pub struct VideoSampleEntry<O = usize> {
 }
 
 impl<O: atom_parser::Offset> VideoSampleEntry<O> {
-    pub fn parse_from_unknown<R: atom_parser::Reader<O>>(
+    pub fn parse_from_unknown<R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>>(
         unknown: SampleDescriptionEntry<UnknownSampleDesciption, O>,
         fourcc: FourCC,
         mut reader: R,
@@ -2516,7 +2535,9 @@ impl<O: atom_parser::Offset> VideoSampleEntry<O> {
         Ok(Self { entry, codec })
     }
 
-    pub async fn parse_from_unknown_async<R: atom_parser::AsyncReader<O>>(
+    pub async fn parse_from_unknown_async<
+        R: atom_parser::AsyncReader<O> + atom_parser::SwapOffsets<O>,
+    >(
         unknown: SampleDescriptionEntry<UnknownSampleDesciption, O>,
         fourcc: FourCC,
         mut reader: R,

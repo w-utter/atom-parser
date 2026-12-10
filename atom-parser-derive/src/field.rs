@@ -592,14 +592,14 @@ impl AtomField {
             } => {
                 if let Some(size_ty) = size_ty {
                     quote! {
-                        pub fn children<__Options, __Reader: ::#KRATE::reader::Reader<__Offset>>(&self, reader:  __Reader, opts: __Options) -> ::#KRATE::array::DynamicArrayIter<#options_ty, __Offset, __Reader, #size_ty, #mod_name Child, false> {
+                        pub fn children<__Options, __Reader: ::#KRATE::reader::Reader<__Offset> + ::#KRATE::reader::SwapOffsets<__Offset>>(&self, reader:  __Reader, opts: __Options) -> ::#KRATE::array::DynamicArrayIter<#options_ty, __Offset, __Reader, #size_ty, #mod_name Child, false> {
                             #format_options
                             ::#KRATE::array::DynamicArrayIter::from_sized_children(&self.children, reader, opts)
                         }
                     }
                 } else {
                     quote! {
-                        pub fn children<__Options, __Reader: ::#KRATE::reader::Reader<__Offset>>(&self, reader: __Reader, opts: __Options) -> ::#KRATE::children::ChildrenIter<#options_ty, __Offset, __Reader, #mod_name Child> {
+                        pub fn children<__Options, __Reader: ::#KRATE::reader::Reader<__Offset> + ::#KRATE::reader::SwapOffsets<__Offset>>(&self, reader: __Reader, opts: __Options) -> ::#KRATE::children::ChildrenIter<#options_ty, __Offset, __Reader, #mod_name Child> {
                             #format_options
                             ::#KRATE::children::ChildrenIter::from_children(&self.children, reader, opts)
                         }
@@ -2176,7 +2176,7 @@ impl StructFieldAttr {
             }
             Self::TrailingArray { .. } => {
                 quote! {
-                    pub fn #name<__Options, __Reader: ::#KRATE::reader::Reader<__Offset>>(&self, reader: __Reader, opts: __Options) -> ::core::result::Result<::#KRATE::trailing::TrailingIterator<#options_ty, __Offset, __Reader, #ty>, ::#KRATE::error::ParseError> {
+                    pub fn #name<__Options, __Reader: ::#KRATE::reader::Reader<__Offset> + ::#KRATE::reader::SwapOffsets<__Offset>>(&self, reader: __Reader, opts: __Options) -> ::core::result::Result<::#KRATE::trailing::TrailingIterator<#options_ty, __Offset, __Reader, #ty>, ::#KRATE::error::ParseError> {
                         #format_options
                         ::#KRATE::trailing::TrailingIterator::from_trailing(&self.#name, reader, opts)
                     }
@@ -2184,7 +2184,7 @@ impl StructFieldAttr {
             }
             Self::NullTerminatedArray => {
                 quote! {
-                    pub fn #name<__Options, __Reader: ::#KRATE::reader::Reader<__Offset>>(&self, reader: __Reader, opts: __Options) -> ::#KRATE::trailing::TrailingIterator<#options_ty, __Offset, __Reader, #ty> {
+                    pub fn #name<__Options, __Reader: ::#KRATE::reader::Reader<__Offset> + ::#KRATE::reader::SwapOffsets<__Offset>>(&self, reader: __Reader, opts: __Options) -> ::#KRATE::trailing::TrailingIterator<#options_ty, __Offset, __Reader, #ty> {
                         #format_options
                         ::#KRATE::trailing::TrailingIterator::from_null_terminated(&self.#name, reader, opts)
                     }
@@ -2195,7 +2195,7 @@ impl StructFieldAttr {
                 length_ty,
             } => {
                 quote! {
-                    pub fn #name<__Options, __Reader: ::#KRATE::reader::Reader<__Offset>>(&self, reader: __Reader, opts: __Options) -> ::#KRATE::array::DynamicArrayIter<#options_ty, __Offset, __Reader, #length_ty, #ty, #zero_relative> {
+                    pub fn #name<__Options, __Reader: ::#KRATE::reader::Reader<__Offset> + ::#KRATE::reader::SwapOffsets<__Offset>>(&self, reader: __Reader, opts: __Options) -> ::#KRATE::array::DynamicArrayIter<#options_ty, __Offset, __Reader, #length_ty, #ty, #zero_relative> {
                         #format_options
                         ::#KRATE::array::DynamicArrayIter::from_dynamic_array(&self.#name, reader, opts)
                     }

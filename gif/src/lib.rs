@@ -247,7 +247,7 @@ make_atom! {
 }
 
 impl<O: atom_parser::Offset> SubBlocks<O> {
-    pub fn read_into<R: atom_parser::Reader<O>>(
+    pub fn read_into<R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>>(
         &self,
         mut reader: R,
         opts: &atom_parser::ParseOptions,
@@ -324,7 +324,7 @@ fn gif() {
     };
 
     let opts = atom_parser::ParseOptions::default();
-    use atom_parser::Parse;
+    use atom_parser::{Parse, Readable};
 
     let gif = Gif::parse(&mut r, &opts).unwrap();
     println!("gif: {gif:?}");
@@ -399,7 +399,7 @@ async fn gif_async() {
         atom_parser::InMemoryReader::from_buf(bytes)
     };
     let opts = atom_parser::ParseOptions::default();
-    use atom_parser::AsyncParse;
+    use atom_parser::{AsyncParse, Readable};
 
     let gif = Gif::parse_async(&mut r, &opts).await.unwrap();
     println!("gif: {gif:?}");

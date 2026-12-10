@@ -129,8 +129,14 @@ fn dynamic_array_iter_has_next<const ZERO_RELATIVE: bool, S: ArraySize>(
     true
 }
 
-impl<P: Options, O: Offset, R: Reader<O>, S: Parsed, I: Parse<O>, const ZERO_RELATIVE: bool>
-    Iterator for DynamicArrayIter<P, O, R, S, I, ZERO_RELATIVE>
+impl<
+    P: Options,
+    O: Offset,
+    R: Reader<O> + SwapOffsets<O>,
+    S: Parsed,
+    I: Parse<O>,
+    const ZERO_RELATIVE: bool,
+> Iterator for DynamicArrayIter<P, O, R, S, I, ZERO_RELATIVE>
 where
     <S as Parsed>::Output<O>: ArraySize,
 {
