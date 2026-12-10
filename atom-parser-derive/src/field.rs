@@ -1949,7 +1949,7 @@ impl StructFieldAttr {
                                 let #name = {
                                     #format_reader
                                     #format_options
-                                    ::#KRATE::padded::Padded::<__Offset, #size_ty, #ty>::parse_from_len(#size_expr, reader, &opts)?
+                                    ::#KRATE::padded::Padded::<__Offset, <#size_ty as ::#KRATE::parse::Parsed>::Output<__Offset>, #ty>::parse_from_len(#size_expr, reader, &opts)?
                                 };
                             }
                         }
@@ -1971,7 +1971,7 @@ impl StructFieldAttr {
                         let #name = {
                             #format_reader
                             #format_options
-                            ::#KRATE::padded::Padded::<__Offset, #size_ty, #ty>::parse_from_len(#len, reader, &opts)?
+                            ::#KRATE::padded::Padded::<__Offset, <#size_ty as ::#KRATE::parse::Parsed>::Output<__Offset>, #ty>::parse_from_len(#len, reader, &opts)?
                         };
                     }
                 } else {
