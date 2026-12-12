@@ -6,30 +6,66 @@
 extern crate alloc;
 
 pub mod atom_size;
-pub use atom_size::{AtomSize, AtomSizeParse};
+pub use atom_size::AtomSize;
+#[cfg(feature = "async_parsing")]
+pub use atom_size::AtomSizeParse;
+
 pub mod integer_parse;
+#[cfg(feature = "async_parsing")]
 pub use integer_parse::IntegerParse;
+
 pub mod array;
-pub use array::{
-    ArrayGuard, ArrayParse, ArraySize, AsyncDynamicArrayIter, DynamicArray, DynamicArrayIter,
-    DynamicArrayParse, NullTerminated, TryFromArraySize,
-};
+#[cfg(feature = "sync_parsing")]
+pub use array::DynamicArrayIter;
+pub use array::{ArrayGuard, ArraySize, DynamicArray, NullTerminated, TryFromArraySize};
+#[cfg(feature = "async_parsing")]
+pub use array::{ArrayParse, AsyncDynamicArrayIter, DynamicArrayParse};
+
+#[cfg(feature = "async_parsing")]
 pub mod async_iter_state;
+#[cfg(feature = "async_parsing")]
 pub use async_iter_state::AsyncIterState;
+
 pub mod fourcc;
-pub use fourcc::{FourCC, FourCCParse};
+pub use fourcc::FourCC;
+#[cfg(feature = "async_parsing")]
+pub use fourcc::FourCCParse;
+
 pub mod atom_header;
-pub use atom_header::{AtomHeader, AtomHeaderParse};
+pub use atom_header::AtomHeader;
+#[cfg(feature = "async_parsing")]
+pub use atom_header::AtomHeaderParse;
+
 pub mod reader;
+pub use reader::{Offset, Readable, SwapOffsets};
 // impl_take_reader is also exported from here
-#[cfg(all(feature = "provided_readers", feature = "alloc"))]
+#[cfg(all(
+    feature = "provided_readers",
+    feature = "std",
+    unix,
+    feature = "async_parsing"
+))]
+pub use reader::AsyncFileReader;
+#[cfg(all(
+    feature = "provided_readers",
+    feature = "std",
+    unix,
+    feature = "sync_parsing"
+))]
+pub use reader::FileReader;
+#[cfg(all(
+    feature = "provided_readers",
+    feature = "alloc",
+    any(feature = "sync_parsing", feature = "async_parsing")
+))]
 pub use reader::InMemoryReader;
-#[cfg(all(feature = "provided_readers", feature = "std", unix))]
-pub use reader::{AsyncFileReader, FileReader};
-pub use reader::{
-    AsyncReadCstr, AsyncReader, AsyncSeek, BacktrackReader, Offset, PollReader, Readable, Reader,
-    SwapOffsets, TakeReader, TrailingReader,
-};
+#[cfg(feature = "sync_parsing")]
+pub use reader::Reader;
+#[cfg(feature = "async_parsing")]
+pub use reader::{AsyncReadCstr, AsyncReader, AsyncSeek, PollReader, TakeReader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+pub use reader::{BacktrackReader, TrailingReader};
+
 pub mod parse_options;
 pub use parse_options::{Endianess, Options, ParseOptions};
 pub mod error;
@@ -38,19 +74,36 @@ pub use error::ExtentError;
 pub use error::{IoError, ParseError, TryFromIntError};
 
 pub mod children;
-pub use children::{
-    AsyncChildrenIter, Children, ChildrenIter, ChildrenParse, SizedChildren, SizedChildrenParse,
-};
+#[cfg(feature = "sync_parsing")]
+pub use children::ChildrenIter;
+#[cfg(feature = "async_parsing")]
+pub use children::{AsyncChildrenIter, ChildrenParse, SizedChildrenParse};
+pub use children::{Children, SizedChildren};
+
 pub mod string;
-pub use string::{
-    NullTerminatedString, NullTerminatedStringParse, PascalString, PascalStringParse,
-};
+pub use string::{NullTerminatedString, PascalString};
+#[cfg(feature = "async_parsing")]
+pub use string::{NullTerminatedStringParse, PascalStringParse};
+
 pub mod payload;
-pub use payload::{Payload, PayloadParse};
+pub use payload::Payload;
+#[cfg(feature = "async_parsing")]
+pub use payload::PayloadParse;
+
 pub mod trailing;
-pub use trailing::{AsyncTrailingIterator, Trailing, TrailingIterator, TrailingParse};
+pub use trailing::Trailing;
+#[cfg(feature = "sync_parsing")]
+pub use trailing::TrailingIterator;
+#[cfg(feature = "async_parsing")]
+pub use trailing::{AsyncTrailingIterator, TrailingParse};
+
 pub mod parse;
-pub use parse::{AsyncParse, Parse, Parsed};
+#[cfg(feature = "async_parsing")]
+pub use parse::AsyncParse;
+#[cfg(feature = "sync_parsing")]
+pub use parse::Parse;
+pub use parse::Parsed;
+
 pub mod flags;
 pub use flags::{Flags, FlagsParse};
 pub mod version;
@@ -73,6 +126,7 @@ pub mod varint;
 pub use varint::{Varint, ZigZag};
 
 pub use atom_parser_derive::make_atom;
+#[cfg(feature = "async_parsing")]
 pub use futures_core::Stream as AsyncIterator;
 
 /// offset + Size

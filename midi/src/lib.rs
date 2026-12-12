@@ -209,9 +209,10 @@ make_atom! {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "async_parsing", feature = "sync_parsing")))]
 const TEST_FILE: &str = "../Benny_Oschmann-Defiance.mid";
 
+#[cfg(feature = "sync_parsing")]
 #[test]
 fn midi() {
     #[cfg(feature = "std")]
@@ -245,6 +246,7 @@ fn midi() {
     panic!()
 }
 
+#[cfg(feature = "async_parsing")]
 #[tokio::test]
 async fn midi_async() {
     #[cfg(feature = "std")]

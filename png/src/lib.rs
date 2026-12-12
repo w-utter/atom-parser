@@ -5,7 +5,7 @@ use atom_parser::FullHasher;
 
 #[cfg(feature = "error_detection")]
 #[derive(Default)]
-struct PngHasher(crc32fast::Hasher);
+pub struct PngHasher(crc32fast::Hasher);
 
 #[cfg(feature = "error_detection")]
 impl FullHasher for PngHasher {
@@ -171,6 +171,7 @@ pub enum TransparencyInfo<O> {
 }
 
 impl<O: atom_parser::Offset> TransparencyInfo<O> {
+    #[cfg(feature = "sync_parsing")]
     pub fn parse_from_color_type<R: atom_parser::Reader<O>>(
         ty: &ColorType,
         reader: &mut R,
@@ -200,6 +201,7 @@ impl<O: atom_parser::Offset> TransparencyInfo<O> {
         })
     }
 
+    #[cfg(feature = "async_parsing")]
     pub async fn parse_from_color_type_async<R: atom_parser::AsyncReader<O> + Unpin>(
         ty: &ColorType,
         reader: &mut R,
@@ -304,6 +306,7 @@ pub enum SignificantBitsInfo {
 }
 
 impl SignificantBitsInfo {
+    #[cfg(feature = "sync_parsing")]
     pub fn parse_from_color_type<O: atom_parser::Offset, R: atom_parser::Reader<O>>(
         ty: &ColorType,
         reader: &mut R,
@@ -331,6 +334,7 @@ impl SignificantBitsInfo {
         })
     }
 
+    #[cfg(feature = "async_parsing")]
     pub async fn parse_from_color_type_async<
         O: atom_parser::Offset + Unpin,
         R: atom_parser::AsyncReader<O> + Unpin,
@@ -546,6 +550,7 @@ pub enum BackgroundColorInfo {
 }
 
 impl BackgroundColorInfo {
+    #[cfg(feature = "sync_parsing")]
     pub fn parse_from_color_type<O: atom_parser::Offset, R: atom_parser::Reader<O>>(
         ty: &ColorType,
         reader: &mut R,
@@ -569,6 +574,7 @@ impl BackgroundColorInfo {
         })
     }
 
+    #[cfg(feature = "async_parsing")]
     pub async fn parse_from_color_type_async<
         O: atom_parser::Offset + Unpin,
         R: atom_parser::AsyncReader<O> + Unpin,
@@ -670,9 +676,10 @@ make_atom! {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "async_parsing", feature = "sync_parsing")))]
 const TEST_FILE: &str = "../3rd_order_intermod_animation_(thumbnail).png";
 
+#[cfg(feature = "sync_parsing")]
 #[test]
 fn png() {
     #[cfg(feature = "std")]
@@ -847,6 +854,7 @@ fn png() {
     panic!()
 }
 
+#[cfg(feature = "async_parsing")]
 #[tokio::test]
 async fn png_async() {
     #[cfg(feature = "std")]

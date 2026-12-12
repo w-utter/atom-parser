@@ -1,4 +1,6 @@
+#[cfg(any(feature = "async_parsing", feature = "sync_parsing"))]
 pub struct ChunkSize;
+#[cfg(any(feature = "async_parsing", feature = "sync_parsing"))]
 impl ChunkSize {
     fn from_bits<O: atom_parser::Offset, R: atom_parser::Readable<O>>(
         len: i64,
@@ -18,10 +20,12 @@ impl ChunkSize {
     }
 }
 
+#[cfg(any(feature = "async_parsing", feature = "sync_parsing"))]
 impl atom_parser::Parsed for ChunkSize {
     type Output<O> = u64;
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<O: atom_parser::Offset> atom_parser::Parse<O> for ChunkSize {
     fn parse<R: atom_parser::Reader<O>, P: atom_parser::Options>(
         reader: &mut R,
@@ -32,11 +36,13 @@ impl<O: atom_parser::Offset> atom_parser::Parse<O> for ChunkSize {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub struct AsyncChunkSizeParse<
     O: atom_parser::Offset + Unpin,
     P: atom_parser::Options + Unpin,
     R: atom_parser::PollReader<O> + Unpin,
 >(<i64 as atom_parser::AsyncParse<O>>::Fut<P, R>);
+#[cfg(feature = "async_parsing")]
 impl<
     O: atom_parser::Offset + Unpin,
     P: atom_parser::Options + Unpin,
@@ -55,6 +61,7 @@ impl<
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     O: atom_parser::Offset + Unpin,
     P: atom_parser::Options + Unpin,
@@ -70,6 +77,7 @@ impl<
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<O: atom_parser::Offset + Unpin> atom_parser::AsyncParse<O> for ChunkSize {
     type Fut<P: atom_parser::Options + Unpin, R: atom_parser::PollReader<O> + Unpin> =
         AsyncChunkSizeParse<O, P, R>;

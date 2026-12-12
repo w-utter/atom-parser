@@ -1,6 +1,10 @@
-use crate::explicit_len::TagLength;
+use crate::Group;
 use crate::values::*;
-use crate::{Group, GroupAndElement, TransferSyntaxCtx, WithTransferSyntax};
+
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::explicit_len::TagLength;
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{GroupAndElement, TransferSyntaxCtx, WithTransferSyntax};
 
 #[derive(Debug)]
 pub enum DictionaryValue<T: atom_parser::Parsed, O> {
@@ -47,6 +51,7 @@ macro_rules! meta_tags {
             )*
         }
 
+        #[cfg(feature = "sync_parsing")]
         impl <O: atom_parser::Offset> DicomEntry<O> {
             pub fn parse<R: atom_parser::Reader<O>, P: atom_parser::Options>(reader: &mut R, opts: &P, ctx: &mut TransferSyntaxCtx) -> Result<Self, atom_parser::ParseError> {
                 use atom_parser::Parse;
@@ -78,6 +83,7 @@ macro_rules! meta_tags {
             }
         }
 
+        #[cfg(feature = "async_parsing")]
         impl <O: atom_parser::Offset + Unpin> DicomEntry<O> {
             pub async fn parse_async<R: atom_parser::AsyncReader<O> + Unpin, P: atom_parser::Options + Unpin>(reader: &mut R, opts: &P, ctx: &mut TransferSyntaxCtx) -> Result<Self, atom_parser::ParseError> {
                 use atom_parser::AsyncParse;
@@ -170,6 +176,7 @@ macro_rules! predefined_tags {
             },
         }
 
+        #[cfg(feature = "sync_parsing")]
         impl <O: atom_parser::Offset> DicomEntry<O> {
             pub fn parse_explicit_from_tag<R: atom_parser::Reader<O>, P: atom_parser::Options>(group: Group, element: u16, reader: &mut R, opts: &P) -> Result<Self, atom_parser::ParseError> {
                 Ok(match (group, element) {
@@ -197,6 +204,7 @@ macro_rules! predefined_tags {
             }
         }
 
+        #[cfg(feature = "async_parsing")]
         impl <O: atom_parser::Offset + Unpin> DicomEntry<O> {
             pub async fn parse_explicit_from_tag_async<R: atom_parser::AsyncReader<O> + Unpin, P: atom_parser::Options + Unpin>(group: Group, element: u16, reader: &mut R, opts: &P) -> Result<Self, atom_parser::ParseError> {
                 Ok(match (group, element) {
@@ -224,6 +232,7 @@ macro_rules! predefined_tags {
             }
         }
 
+        #[cfg(feature = "sync_parsing")]
         impl <O: atom_parser::Offset> DicomEntry<O> {
             pub fn parse_implicit_from_tag<R: atom_parser::Reader<O>, P: atom_parser::Options>(group: Group, element: u16, reader: &mut R, opts: &P) -> Result<Self, atom_parser::ParseError> {
                 use atom_parser::Parse;
@@ -261,6 +270,7 @@ macro_rules! predefined_tags {
             }
         }
 
+        #[cfg(feature = "async_parsing")]
         impl <O: atom_parser::Offset + Unpin> DicomEntry<O> {
             pub async fn parse_implicit_from_tag_async<R: atom_parser::AsyncReader<O> + Unpin, P: atom_parser::Options + Unpin>(group: Group, element: u16, reader: &mut R, opts: &P) -> Result<Self, atom_parser::ParseError> {
                 use atom_parser::AsyncParse;

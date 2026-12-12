@@ -1,14 +1,24 @@
-use crate::{
-    AsyncIterState, AsyncIterator, AsyncParse, BacktrackReader, FourCC, Offset, Options, Parse,
-    ParseError, Parsed, PollReader, Readable, Reader, SwapOffsets, TakeReader, TrailingReader,
-    impl_take_reader,
-};
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncIterState, AsyncIterator, AsyncParse, PollReader, TakeReader, impl_take_reader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{BacktrackReader, Offset, Options, ParseError, Readable, SwapOffsets, TrailingReader};
+use crate::{FourCC, Parsed};
+#[cfg(feature = "sync_parsing")]
+use crate::{Parse, Reader};
 
-#[derive(Debug)]
 pub struct Children<O, T> {
     _pd: core::marker::PhantomData<T>,
     offset: O,
     size: O,
+}
+
+impl<O: core::fmt::Debug, T> core::fmt::Debug for Children<O, T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SizedChildren")
+            .field("offset", &self.offset)
+            .field("size", &self.size)
+            .finish()
+    }
 }
 
 impl<U, T: Parsed> Parsed for Children<U, T> {
@@ -37,6 +47,7 @@ impl<U, S: Parsed, T: Parsed> Parsed for SizedChildren<U, S, T> {
     type Output<O> = SizedChildren<U, S, T>;
 }
 
+#[cfg(feature = "sync_parsing")]
 mod sync_impl {
     use super::*;
 
@@ -104,8 +115,10 @@ mod sync_impl {
         }
     }
 }
+#[cfg(feature = "sync_parsing")]
 pub use sync_impl::*;
 
+#[cfg(feature = "async_parsing")]
 mod async_impl {
     use super::*;
     pub struct AsyncChildrenIter<
@@ -372,6 +385,7 @@ mod async_impl {
         }
     }
 }
+#[cfg(feature = "async_parsing")]
 pub use async_impl::*;
 
 #[derive(Debug)]

@@ -1,7 +1,10 @@
-use crate::{
-    AsyncParse, AtomSize, AtomSizeParse, FourCC, Offset, Options, Parse, ParseError, Parsed,
-    PollReader, Reader, TakeReader, impl_take_reader,
-};
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncParse, AtomSizeParse, PollReader, TakeReader, impl_take_reader};
+use crate::{AtomSize, FourCC, Parsed};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{Offset, Options, ParseError};
+#[cfg(feature = "sync_parsing")]
+use crate::{Parse, Reader};
 
 #[derive(Debug)]
 pub struct AtomHeader {
@@ -13,6 +16,7 @@ impl Parsed for AtomHeader {
     type Output<O> = AtomHeader;
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<O: Offset> Parse<O> for AtomHeader {
     fn parse<T: Reader<O>, P: Options>(reader: &mut T, options: P) -> Result<Self, ParseError> {
         let size = u32::parse(reader, &options)?;
@@ -22,6 +26,7 @@ impl<O: Offset> Parse<O> for AtomHeader {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub enum AtomHeaderParse<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> {
     Waiting(<u32 as AsyncParse<O>>::Fut<P, R>),
     Fourcc {
@@ -37,6 +42,7 @@ pub enum AtomHeaderParse<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O>
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future
     for AtomHeaderParse<P, O, R>
 {
@@ -109,6 +115,7 @@ impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> TakeReader<P, R>
     for AtomHeaderParse<P, O, R>
 {
@@ -125,6 +132,7 @@ impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> TakeReader
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<O: Offset + Unpin> AsyncParse<O> for AtomHeader {
     type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = AtomHeaderParse<P, O, R>;
     fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(

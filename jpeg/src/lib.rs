@@ -40,6 +40,7 @@ make_atom! {
     }
 }
 
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 fn sum_histogram_frequencies(mut accum: u16, freq: &u8) -> Option<u16> {
     accum += u16::from(*freq);
     if accum > 256 { None } else { Some(accum) }
@@ -252,6 +253,7 @@ make_atom! {
     }
 }
 
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 fn take_scan_data_until_marker(bytes: &[u8; 2]) -> bool {
     match bytes {
         [0xff, 0] => false,
@@ -312,9 +314,10 @@ make_atom! {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "async_parsing", feature = "sync_parsing")))]
 const TEST_FILE: &str = "../Sample_0.JPEG";
 
+#[cfg(feature = "sync_parsing")]
 #[test]
 fn jpeg() {
     #[cfg(feature = "std")]
@@ -342,6 +345,7 @@ fn jpeg() {
     panic!()
 }
 
+#[cfg(feature = "async_parsing")]
 #[tokio::test]
 async fn jpeg_async() {
     #[cfg(feature = "std")]

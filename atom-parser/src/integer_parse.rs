@@ -1,17 +1,24 @@
-use crate::{
-    AsyncParse, Endianess, Offset, Options, Parse, ParseError, Parsed, PollReader, Reader,
-    TakeReader, impl_take_reader,
-};
+use crate::Parsed;
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncParse, PollReader, TakeReader, impl_take_reader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{Endianess, Offset, Options, ParseError};
+#[cfg(feature = "sync_parsing")]
+use crate::{Parse, Reader};
 
+#[cfg(feature = "async_parsing")]
 pub enum IntegerParse<P, O, R, T, const N: usize> {
     Waiting(R, P, [u8; N], core::marker::PhantomData<(O, T)>),
     Done(R, P),
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 pub struct NonzeroIntegerParse<P, O, R, T, const N: usize>(IntegerParse<P, O, R, T, N>);
+#[cfg(feature = "async_parsing")]
 pub struct OptionalNonzeroIntegerParse<P, O, R, T, const N: usize>(IntegerParse<P, O, R, T, N>);
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options, O, R, T, const N: usize> TakeReader<P, R> for NonzeroIntegerParse<P, O, R, T, N> {
     fn take_reader(self) -> (R, P) {
         self.0.take_reader()
@@ -21,6 +28,7 @@ impl<P: Options, O, R, T, const N: usize> TakeReader<P, R> for NonzeroIntegerPar
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options, O, R, T, const N: usize> TakeReader<P, R>
     for OptionalNonzeroIntegerParse<P, O, R, T, N>
 {
@@ -32,6 +40,7 @@ impl<P: Options, O, R, T, const N: usize> TakeReader<P, R>
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options, O, R, T, const N: usize> TakeReader<P, R> for IntegerParse<P, O, R, T, N> {
     impl_take_reader! {}
 
@@ -51,6 +60,7 @@ macro_rules! parse_num {
                 type Output<O> = $i;
             }
 
+            #[cfg(feature = "sync_parsing")]
             impl <O: Offset> Parse<O> for $i {
                 fn parse<T: Reader<O>, P: Options>(reader: &mut T, options: P) -> Result<Self, ParseError> {
                     let mut buf = [0; core::mem::size_of::<$i>()];
@@ -65,6 +75,7 @@ macro_rules! parse_num {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <O: Offset + Unpin> AsyncParse<O> for $i {
                 type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = IntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }>;
                 fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(reader: R, options: P) -> Self::Fut<P, R> {
@@ -72,6 +83,7 @@ macro_rules! parse_num {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future for IntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }> {
                 type Output = Result<$i, ParseError>;
                 fn poll(mut self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<Self::Output> {
@@ -118,6 +130,7 @@ macro_rules! parse_integers {
                 type Output<O> = Option<core::num::NonZero<$i>>;
             }
 
+            #[cfg(feature = "sync_parsing")]
             impl <O: Offset> Parse<O> for core::num::NonZero<$i> {
                 fn parse<T: Reader<O>, P: Options>(reader: &mut T, options: P) -> Result<Self, ParseError> {
                     let num = <$i as Parse<O>>::parse(reader, options)?;
@@ -125,6 +138,7 @@ macro_rules! parse_integers {
                 }
             }
 
+            #[cfg(feature = "sync_parsing")]
             impl <O: Offset> Parse<O> for Option<core::num::NonZero<$i>> {
                 fn parse<T: Reader<O>, P: Options>(reader: &mut T, options: P) -> Result<Self, ParseError> {
                     let num = <$i as Parse<O>>::parse(reader, options)?;
@@ -132,6 +146,7 @@ macro_rules! parse_integers {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <O: Offset + Unpin> AsyncParse<O> for core::num::NonZero<$i> {
                 type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = NonzeroIntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }>;
                 fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(reader: R, options: P) -> Self::Fut<P, R> {
@@ -139,6 +154,7 @@ macro_rules! parse_integers {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <O: Offset + Unpin> AsyncParse<O> for Option<core::num::NonZero<$i>> {
                 type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = OptionalNonzeroIntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }>;
                 fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(reader: R, options: P) -> Self::Fut<P, R> {
@@ -146,6 +162,7 @@ macro_rules! parse_integers {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future for NonzeroIntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }> {
                 type Output = Result<core::num::NonZero<$i>, ParseError>;
                 fn poll(mut self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<Self::Output> {
@@ -153,6 +170,7 @@ macro_rules! parse_integers {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future for OptionalNonzeroIntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }> {
                 type Output = Result<Option<core::num::NonZero<$i>>, ParseError>;
                 fn poll(mut self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<Self::Output> {
@@ -180,6 +198,7 @@ mod bool_impl {
         type Output<O> = bool;
     }
 
+    #[cfg(feature = "sync_parsing")]
     impl<O: Offset> Parse<O> for bool {
         fn parse<T: Reader<O>, P: Options>(reader: &mut T, opts: P) -> Result<Self, ParseError> {
             let byte = u8::parse(reader, &opts)?;
@@ -190,10 +209,12 @@ mod bool_impl {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     pub struct AsyncBoolParse<P, O, R> {
         integer: IntegerParse<P, O, R, u8, 1>,
     }
 
+    #[cfg(feature = "async_parsing")]
     impl<P: Options, O, R> TakeReader<P, R> for AsyncBoolParse<P, O, R> {
         fn take_reader(self) -> (R, P) {
             self.integer.take_reader()
@@ -204,6 +225,7 @@ mod bool_impl {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future
         for AsyncBoolParse<P, O, R>
     {
@@ -238,6 +260,7 @@ mod bool_impl {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     impl<O: Offset + Unpin> AsyncParse<O> for bool {
         type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = AsyncBoolParse<P, O, R>;
         fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(
@@ -250,4 +273,6 @@ mod bool_impl {
         }
     }
 }
+
+#[cfg(feature = "async_parsing")]
 pub use bool_impl::*;

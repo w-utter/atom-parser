@@ -1,7 +1,10 @@
-use crate::{
-    AsyncIterState, AsyncParse, Offset, Options, Parse, ParseError, Parsed, PollReader, Reader,
-    TakeReader,
-};
+use crate::Parsed;
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncIterState, AsyncParse, PollReader, TakeReader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{Offset, Options, ParseError};
+#[cfg(feature = "sync_parsing")]
+use crate::{Parse, Reader};
 
 pub struct ArrayGuard<'a, T, const N: usize> {
     arr: &'a mut [core::mem::MaybeUninit<T>; N],
@@ -52,6 +55,7 @@ impl<const N: usize, I: Parsed> Parsed for [I; N] {
     type Output<O> = [<I as Parsed>::Output<O>; N];
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<const N: usize, O: Offset, I: Parse<O> + Parsed> Parse<O> for [I; N] {
     fn parse<T: Reader<O>, P: Options>(
         reader: &mut T,
@@ -71,6 +75,7 @@ impl<const N: usize, O: Offset, I: Parse<O> + Parsed> Parse<O> for [I; N] {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub struct ArrayParse<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -86,6 +91,7 @@ pub struct ArrayParse<
     _pd: core::marker::PhantomData<O>,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -109,6 +115,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -180,6 +187,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -199,6 +207,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<const N: usize, O: Offset + Unpin, I: Parsed + AsyncParse<O> + Unpin> AsyncParse<O> for [I; N]
 where
     <I as Parsed>::Output<O>: Unpin,

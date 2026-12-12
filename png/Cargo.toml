@@ -10,6 +10,9 @@ error_detection = ["dep:crc32fast"]
 
 default = ["error_detection"]
 
+sync_parsing = ["atom-parser/sync_parsing"]
+async_parsing = ["atom-parser/async_parsing", "dep:tokio"]
+
 [dev-dependencies]
 tokio-stream = "0.1"
 
@@ -18,4 +21,4 @@ atom-parser = { path = "../atom-parser", features = ["provided_readers", "alloc"
 crc32fast = {version = "1.5", optional = true }
 
 # only for async runtime and for `StreamExt`
-tokio = {version = "1.53", features = ["rt", "macros", "fs"]}
+tokio = {version = "1.53", features = ["rt", "macros", "fs"], optional = true}

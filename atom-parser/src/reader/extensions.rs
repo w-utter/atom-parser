@@ -1,5 +1,12 @@
-use crate::{CombinedHasher, IoError, Offset, PollReader, Readable, Reader, SwapOffsets};
+#[cfg(feature = "async_parsing")]
+use crate::PollReader;
+#[cfg(feature = "sync_parsing")]
+use crate::Reader;
+use crate::{CombinedHasher, IoError, Offset, Readable, SwapOffsets};
+
+#[cfg(feature = "async_parsing")]
 use core::pin::Pin;
+#[cfg(feature = "async_parsing")]
 use core::task::{Context, Poll};
 
 // reader that backtracks to known offsets
@@ -42,6 +49,7 @@ mod backtrack_reader {
         }
     }
 
+    #[cfg(feature = "sync_parsing")]
     impl<O: Offset, R: Reader<O> + SwapOffsets<O>> Reader<O> for BacktrackReader<O, R> {
         fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
             self.reader.read(bytes)
@@ -108,6 +116,7 @@ mod backtrack_reader {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     impl<O: Offset + Unpin, R: PollReader<O> + SwapOffsets<O> + Unpin> PollReader<O>
         for BacktrackReader<O, R>
     {
@@ -240,6 +249,7 @@ mod trailing_reader {
         }
     }
 
+    #[cfg(feature = "sync_parsing")]
     impl<O: Offset, R: Reader<O>> Reader<O> for TrailingReader<O, R> {
         fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
             let res: Result<O, _> = bytes.len().try_into();
@@ -350,6 +360,7 @@ mod trailing_reader {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     impl<O: Offset + Unpin, R: PollReader<O> + Unpin> PollReader<O> for TrailingReader<O, R> {
         fn poll_read(
             mut self: Pin<&mut Self>,
@@ -537,6 +548,7 @@ mod error_detection_reader {
         }
     }
 
+    #[cfg(feature = "sync_parsing")]
     impl<H: crate::Hasher, O: Offset, R: Reader<O>> Reader<O> for ErrorDetectionReader<H, R> {
         fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
             self.reader.read_with_hash(bytes, &mut self.hasher)
@@ -603,6 +615,7 @@ mod error_detection_reader {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     impl<H: crate::hash::FullHasher + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin>
         PollReader<O> for ErrorDetectionReader<H, R>
     {

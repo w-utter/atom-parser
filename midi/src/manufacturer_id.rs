@@ -3,6 +3,7 @@ impl atom_parser::Parsed for ManufacturerId {
     type Output<O> = u16;
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<O: atom_parser::Offset> atom_parser::Parse<O> for ManufacturerId {
     fn parse<R: atom_parser::Reader<O>, P: atom_parser::Options>(
         reader: &mut R,
@@ -17,6 +18,7 @@ impl<O: atom_parser::Offset> atom_parser::Parse<O> for ManufacturerId {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub enum AsyncManufacturerIdParse<
     O: atom_parser::Offset + Unpin,
     P: atom_parser::Options + Unpin,
@@ -28,6 +30,7 @@ pub enum AsyncManufacturerIdParse<
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     O: atom_parser::Offset + Unpin,
     P: atom_parser::Options + Unpin,
@@ -83,6 +86,7 @@ impl<
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     O: atom_parser::Offset + Unpin,
     P: atom_parser::Options + Unpin,
@@ -106,6 +110,7 @@ impl<
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<O: atom_parser::Offset + Unpin> atom_parser::AsyncParse<O> for ManufacturerId {
     type Fut<P: atom_parser::Options + Unpin, R: atom_parser::PollReader<O> + Unpin> =
         AsyncManufacturerIdParse<O, P, R>;

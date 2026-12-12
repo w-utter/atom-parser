@@ -1,7 +1,10 @@
-use crate::{
-    AsyncParse, Offset, Options, Parse, ParseError, Parsed, PollReader, Reader, TakeReader,
-    impl_take_reader,
-};
+use crate::Parsed;
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncParse, PollReader, TakeReader, impl_take_reader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{Offset, Options, ParseError};
+#[cfg(feature = "sync_parsing")]
+use crate::{Parse, Reader};
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
 #[repr(transparent)]
@@ -80,6 +83,7 @@ impl<const N: usize> Parsed for CharacterCode<N> {
     type Output<O> = CharacterCode<N>;
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<const N: usize, O: Offset> Parse<O> for CharacterCode<N> {
     fn parse<T: Reader<O>, P: Options>(reader: &mut T, _: P) -> Result<Self, ParseError> {
         let mut buf = [0; N];
@@ -89,6 +93,7 @@ impl<const N: usize, O: Offset> Parse<O> for CharacterCode<N> {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub enum AsyncCharacterCodeParse<
     const N: usize,
     P: Options + Unpin,
@@ -100,6 +105,7 @@ pub enum AsyncCharacterCodeParse<
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin, const N: usize>
     TakeReader<P, R> for AsyncCharacterCodeParse<N, P, O, R>
 {
@@ -114,6 +120,7 @@ impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin, const N: u
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<const N: usize, P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future
     for AsyncCharacterCodeParse<N, P, O, R>
 {
@@ -143,6 +150,7 @@ impl<const N: usize, P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + U
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<const N: usize, O: Offset + Unpin> AsyncParse<O> for CharacterCode<N> {
     type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = AsyncCharacterCodeParse<N, P, O, R>;
     fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(

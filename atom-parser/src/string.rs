@@ -1,7 +1,10 @@
-use crate::{
-    AsyncParse, AsyncReadCstr, AsyncSeek, Extent, Offset, Options, Parse, ParseError, Parsed,
-    PollReader, Reader, TakeReader, TryFromIntError, impl_take_reader,
-};
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncParse, AsyncReadCstr, AsyncSeek, PollReader, TakeReader, impl_take_reader};
+use crate::{Extent, Offset, Parsed};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{Options, ParseError, TryFromIntError};
+#[cfg(feature = "sync_parsing")]
+use crate::{Parse, Reader};
 
 mod pascal {
     use super::*;
@@ -41,6 +44,7 @@ mod pascal {
         }
     }
 
+    #[cfg(feature = "sync_parsing")]
     impl<O: Offset, S: Parse<O>> Parse<O> for PascalString<O, S>
     where
         <S as Parsed>::Output<O>: TryInto<O> + Copy,
@@ -58,6 +62,7 @@ mod pascal {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     pub enum PascalStringParse<
         P: Options + Unpin,
         O: Offset + Unpin,
@@ -80,6 +85,7 @@ mod pascal {
         Empty,
     }
 
+    #[cfg(feature = "async_parsing")]
     impl<
         P: Options + Unpin,
         O: Offset + Unpin,
@@ -155,6 +161,7 @@ mod pascal {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin, S: AsyncParse<O> + Unpin>
         TakeReader<P, R> for PascalStringParse<P, O, R, S>
     where
@@ -172,6 +179,7 @@ mod pascal {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     impl<O: Offset + Unpin, S: AsyncParse<O> + Unpin + Copy> AsyncParse<O> for PascalString<O, S>
     where
         <S as Parsed>::Output<O>: Unpin,
@@ -211,6 +219,7 @@ mod null_terminated {
         }
     }
 
+    #[cfg(feature = "sync_parsing")]
     impl<O: Offset> Parse<O> for NullTerminatedString<O> {
         fn parse<T: Reader<O>, P: Options>(
             reader: &mut T,
@@ -223,8 +232,10 @@ mod null_terminated {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     pub struct NullTerminatedStringParse<P, O, R>(O, AsyncReadCstr<O, R>, P);
 
+    #[cfg(feature = "async_parsing")]
     impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future
         for NullTerminatedStringParse<P, O, R>
     {
@@ -243,6 +254,7 @@ mod null_terminated {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> TakeReader<P, R>
         for NullTerminatedStringParse<P, O, R>
     {
@@ -254,6 +266,7 @@ mod null_terminated {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     impl<O: Offset + Unpin> AsyncParse<O> for NullTerminatedString<O> {
         type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = NullTerminatedStringParse<P, O, R>;
         fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(

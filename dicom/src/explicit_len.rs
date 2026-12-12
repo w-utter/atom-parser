@@ -1,13 +1,22 @@
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 use crate::ValueRepr;
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 use crate::dictionary::DictionaryValue;
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 use crate::values::{ItemSequence, UnknownExplicitValue, UnknownImplicitValue};
-use atom_parser::{
-    AsyncParse, AsyncReader, Offset, Options, Padded, Parse, ParseError, Parsed, Reader, Tag,
-};
+#[cfg(feature = "async_parsing")]
+use atom_parser::{AsyncParse, AsyncReader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use atom_parser::{Offset, Options, Padded, ParseError, Parsed, Tag};
+#[cfg(feature = "sync_parsing")]
+use atom_parser::{Parse, Reader};
 
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 pub struct TagLength<T: Tag<ValueRepr>>(core::marker::PhantomData<T>);
 
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 impl<T: Tag<ValueRepr>> TagLength<T> {
+    #[cfg(feature = "sync_parsing")]
     pub fn parse_explicit<O: Offset, R: Reader<O>, P: Options>(
         reader: &mut R,
         opts: &P,
@@ -45,6 +54,7 @@ impl<T: Tag<ValueRepr>> TagLength<T> {
         ))
     }
 
+    #[cfg(feature = "async_parsing")]
     pub async fn parse_explicit_async<
         O: Offset + Unpin,
         R: AsyncReader<O> + Unpin,
@@ -91,6 +101,7 @@ impl<T: Tag<ValueRepr>> TagLength<T> {
         ))
     }
 
+    #[cfg(feature = "sync_parsing")]
     pub fn parse_implicit<O: Offset, R: Reader<O>, P: Options>(
         reader: &mut R,
         opts: &P,
@@ -119,6 +130,7 @@ impl<T: Tag<ValueRepr>> TagLength<T> {
         ))
     }
 
+    #[cfg(feature = "async_parsing")]
     pub async fn parse_implicit_async<
         O: Offset + Unpin,
         R: AsyncReader<O> + Unpin,

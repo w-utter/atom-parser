@@ -10,8 +10,11 @@ provided_readers = []
 alloc = []
 std = ["alloc"]
 
+sync_parsing = []
+async_parsing = ["dep:pin-project", "dep:futures-core"]
+
 [dependencies]
 thiserror = "2.0"
-futures-core = "0.3"
-pin-project = "1.1"
+futures-core = {version = "0.3", optional = true }
+pin-project = {version = "1.1", optional = true }
 atom-parser-derive = {path = "../atom-parser-derive"}

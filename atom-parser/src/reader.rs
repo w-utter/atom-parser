@@ -1,10 +1,16 @@
 use crate::TryFromArraySize;
 
+#[cfg(feature = "async_parsing")]
 pub mod async_reader;
+#[cfg(feature = "async_parsing")]
 pub use async_reader::{AsyncReadCstr, AsyncReader, AsyncSeek, PollReader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 pub mod extensions;
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 pub use extensions::{BacktrackReader, ErrorDetectionReader, TrailingReader};
+#[cfg(feature = "sync_parsing")]
 pub mod sync_reader;
+#[cfg(feature = "sync_parsing")]
 pub use sync_reader::Reader;
 #[cfg(feature = "provided_readers")]
 pub mod provided;
@@ -42,8 +48,20 @@ impl<'a, O, R: Readable<O>> Readable<O> for &'a mut R {
     }
 }
 
-#[cfg(all(feature = "provided_readers", feature = "std", unix))]
-pub use provided::{AsyncFileReader, FileReader};
+#[cfg(all(
+    feature = "provided_readers",
+    feature = "std",
+    unix,
+    feature = "async_parsing"
+))]
+pub use provided::AsyncFileReader;
+#[cfg(all(
+    feature = "provided_readers",
+    feature = "std",
+    unix,
+    feature = "sync_parsing"
+))]
+pub use provided::FileReader;
 
 macro_rules! offset_trait {
    ($($t:path),+ $(,)?) => {

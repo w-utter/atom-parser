@@ -1,6 +1,12 @@
 #[cfg(feature = "alloc")]
 mod in_memory {
-    use crate::{IoError, PollReader, Readable, Reader, SwapOffsets};
+    #[cfg(any(feature = "async_parsing", feature = "sync_parsing"))]
+    use crate::IoError;
+    #[cfg(feature = "async_parsing")]
+    use crate::PollReader;
+    #[cfg(feature = "sync_parsing")]
+    use crate::Reader;
+    use crate::{Readable, SwapOffsets};
 
     pub enum Bytes<'a, A: alloc::alloc::Allocator = alloc::alloc::Global> {
         Borrowed(&'a [u8]),
@@ -67,6 +73,7 @@ mod in_memory {
         }
     }
 
+    #[cfg(feature = "sync_parsing")]
     impl Reader<usize> for InMemoryReader<'_> {
         fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
             let remaining = Readable::remaining_size(self);
@@ -183,6 +190,7 @@ mod in_memory {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     impl PollReader<usize> for InMemoryReader<'_> {
         fn poll_read(
             mut self: core::pin::Pin<&mut Self>,
@@ -340,7 +348,12 @@ pub use in_memory::*;
 
 #[cfg(all(feature = "std", unix))]
 mod file_backed {
-    use crate::{IoError, PollReader, Readable, Reader, SwapOffsets};
+    use crate::{IoError, Readable, SwapOffsets};
+
+    #[cfg(feature = "async_parsing")]
+    use crate::PollReader;
+    #[cfg(feature = "sync_parsing")]
+    use crate::Reader;
 
     pub struct FileReader<F, const N: usize> {
         fd: F,
@@ -414,6 +427,7 @@ mod file_backed {
         }
     }
 
+    #[cfg(feature = "sync_parsing")]
     impl<F: core::borrow::Borrow<std::fs::File>, const N: usize> Reader<u64> for FileReader<F, N> {
         fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
             let remaining = Readable::remaining_size(self);
@@ -803,6 +817,7 @@ mod file_backed {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     impl<const N: usize> PollReader<u64> for AsyncFileReader<std::sync::Arc<std::fs::File>, N> {
         fn poll_read(
             mut self: core::pin::Pin<&mut Self>,

@@ -366,6 +366,8 @@ impl Versioned {
             }
 
             use super::*;
+
+            #[cfg(feature = "sync_parsing")]
             impl #parse_impl_generics ::#KRATE::parse::Parse<__Offset> for #enum_name #ty_generics #where_clause {
                 fn parse<__Reader: ::#KRATE::reader::Reader<__Offset>, __Options: ::#KRATE::parse_options::Options>(reader: &mut __Reader, opts: __Options) -> ::core::result::Result<<Self as ::#KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::error::ParseError> {
                     let version_ident = {
@@ -379,6 +381,7 @@ impl Versioned {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl #async_impl_generics #enum_name #async_ty_generics #async_where_clause {
                 pub fn create_fut_from_version<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin>(version: #version_repr, reader: __Reader, opts: __Options) -> #async_parse_enum_name #async_parse_ty_generics {
                     match version {
@@ -392,6 +395,7 @@ impl Versioned {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             pub enum #async_parse_enum_name #async_generics #async_parse_where_clause {
                 #(#async_sm_variants,)*
                 Unknown(#version_repr, ::#KRATE::reader::AsyncSeek<__Offset, __Reader>, __Options),
@@ -399,6 +403,7 @@ impl Versioned {
                 Empty,
             }
 
+            #[cfg(feature = "async_parsing")]
             impl #async_impl_generics ::#KRATE::parse::AsyncParse<__Offset> for #enum_name #ty_generics #async_parse_where_clause {
                 type Fut<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> = #async_parse_enum_name #async_parse_ty_generics;
                 fn create_fut<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin>(reader: __Reader, opts: __Options) -> Self::Fut<__Options, __Reader> {
@@ -406,6 +411,7 @@ impl Versioned {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl #async_parse_impl_generics Future for #async_parse_enum_name #async_parse_ty_generics #async_parse_where_clause {
                 type Output = ::core::result::Result<<#enum_name #ty_generics as ::#KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::error::ParseError>;
                 fn poll(mut self: ::core::pin::Pin<&mut Self>, cx: &mut ::core::task::Context<'_>) -> ::core::task::Poll<Self::Output> {
@@ -434,6 +440,7 @@ impl Versioned {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl #async_parse_impl_generics ::#KRATE::reader::TakeReader<__Options, __Reader> for #async_parse_enum_name #async_parse_ty_generics #async_parse_where_clause {
                 fn take_reader(self) -> (__Reader, __Options) {
                     match self {
@@ -552,6 +559,7 @@ impl Versioned {
             false,
         );
         quote! {
+            #[cfg(feature = "async_parsing")]
             pub enum #async_parse_enum_name #async_parse_generics #async_where_clause {
                 Version(<#parse_repr as ::#KRATE::parse::AsyncParse<__Offset>>::Fut<#version_repr_options, __Reader>),
                 VersionSpecific(<#atom_mod::#enum_name #ty_generics as ::#KRATE::parse::AsyncParse<__Offset>>::Fut<#version_specific_options, __Reader>),
@@ -559,6 +567,7 @@ impl Versioned {
                 Empty,
             }
 
+            #[cfg(feature = "async_parsing")]
             impl #async_impl_generics Future for #async_parse_enum_name #async_ty_generics #async_where_clause {
                 type Output = ::core::result::Result<<#name #ty_generics as ::#KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::error::ParseError>;
                 fn poll(mut self: ::core::pin::Pin<&mut Self>, cx: &mut ::core::task::Context<'_>) -> ::core::task::Poll<Self::Output> {
@@ -601,6 +610,7 @@ impl Versioned {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl #async_impl_generics ::#KRATE::reader::TakeReader<__Options, __Reader> for #async_parse_enum_name #async_ty_generics #async_where_clause {
                 fn take_reader(self) -> (__Reader, __Options) {
                     match self {
@@ -625,6 +635,7 @@ impl Versioned {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl #async_version_impl_generics ::#KRATE::parse::AsyncParse<__Offset> for #name #ty_generics #async_version_where_clause {
                 type Fut<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> = #async_parse_enum_name #async_ty_generics;
                 fn create_fut<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin>(reader: __Reader, opts: __Options) -> Self::Fut<__Options, __Reader> {

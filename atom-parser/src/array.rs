@@ -1,9 +1,14 @@
 pub mod sized;
-pub use sized::{ArrayGuard, ArrayParse};
+pub use sized::ArrayGuard;
+#[cfg(feature = "async_parsing")]
+pub use sized::ArrayParse;
 pub mod dynamic;
-pub use dynamic::{
-    ArraySize, AsyncDynamicArrayIter, DynamicArray, DynamicArrayIter, DynamicArrayParse,
-    TryFromArraySize,
-};
+pub use dynamic::{ArraySize, DynamicArray, TryFromArraySize};
+
+#[cfg(feature = "sync_parsing")]
+pub use dynamic::DynamicArrayIter;
+#[cfg(feature = "async_parsing")]
+pub use dynamic::{AsyncDynamicArrayIter, DynamicArrayParse};
+
 pub mod null_terminated;
 pub use null_terminated::NullTerminated;

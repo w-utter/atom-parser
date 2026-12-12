@@ -384,9 +384,10 @@ pub struct AviInfo<O> {
     pub streams: Vec<AviStream<O>>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "async_parsing", feature = "sync_parsing")))]
 const TEST_FILE: &str = "../file_example_AVI_480_750kB.avi";
 
+#[cfg(feature = "sync_parsing")]
 #[test]
 fn avi() {
     #[cfg(feature = "std")]
@@ -536,6 +537,7 @@ fn avi() {
     panic!();
 }
 
+#[cfg(feature = "async_parsing")]
 #[tokio::test]
 async fn avi_async() {
     #[cfg(feature = "std")]

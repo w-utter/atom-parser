@@ -1,5 +1,7 @@
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 use crate::{DicomEntry, Group, GroupAndElement};
 
+#[cfg(feature = "sync_parsing")]
 mod sync {
     use super::*;
     pub fn parse_item_sequence_implicit_undefined_len<
@@ -106,8 +108,10 @@ mod sync {
     }
 }
 
+#[cfg(feature = "sync_parsing")]
 pub(crate) use sync::*;
 
+#[cfg(feature = "async_parsing")]
 mod not_sync {
     use super::*;
     pub async fn parse_item_sequence_implicit_undefined_len_async<
@@ -218,4 +222,5 @@ mod not_sync {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub(crate) use not_sync::*;

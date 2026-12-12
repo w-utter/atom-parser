@@ -207,9 +207,10 @@ make_atom! {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "async_parsing", feature = "sync_parsing")))]
 const TEST_FILE: &str = "../M1F1-Alaw-AFsp.wav";
 
+#[cfg(feature = "sync_parsing")]
 #[test]
 fn wav() {
     #[cfg(feature = "std")]
@@ -279,6 +280,7 @@ fn wav() {
     panic!()
 }
 
+#[cfg(feature = "async_parsing")]
 #[tokio::test]
 async fn wav_async() {
     #[cfg(feature = "std")]

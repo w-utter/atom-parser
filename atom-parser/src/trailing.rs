@@ -1,8 +1,12 @@
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncIterState, AsyncIterator, AsyncParse, PollReader, TakeReader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 use crate::{
-    AsyncIterState, AsyncIterator, AsyncParse, BacktrackReader, Extent, NullTerminated, Offset,
-    Options, Parse, ParseError, Parsed, PollReader, Readable, Reader, SwapOffsets, TakeReader,
-    TrailingReader, TryFromIntError,
+    BacktrackReader, Extent, NullTerminated, Offset, Options, ParseError, Parsed, Readable,
+    SwapOffsets, TrailingReader, TryFromIntError,
 };
+#[cfg(feature = "sync_parsing")]
+use crate::{Parse, Reader};
 
 pub struct Trailing<O, T, S = O> {
     offset: O,
@@ -20,6 +24,7 @@ impl<O: core::fmt::Debug, T, S: core::fmt::Debug> core::fmt::Debug for Trailing<
     }
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<O: Offset, I: Parse<O>> Trailing<O, I> {
     pub fn parse<T: Reader<O>, P: Options>(reader: &mut T, _: P) -> Result<Self, ParseError> {
         let offset = reader.offset();
@@ -52,6 +57,7 @@ impl<O: Offset, I: Parse<O>> Trailing<O, I> {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub struct TrailingPredicateParse<
     P,
     O: Unpin,
@@ -67,6 +73,7 @@ pub struct TrailingPredicateParse<
     core::marker::PhantomData<T>,
 );
 
+#[cfg(feature = "async_parsing")]
 impl<
     T: AsyncParse<O> + Unpin,
     P: Options + Unpin,
@@ -93,6 +100,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     T: AsyncParse<O> + Unpin,
     P: Options + Unpin,
@@ -113,6 +121,7 @@ where
     }
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<O: Offset, I: Parse<O>, S> Trailing<O, I, S> {
     pub fn parse_from_len<T: Reader<O>, P: Options>(
         size: S,
@@ -128,8 +137,10 @@ impl<O: Offset, I: Parse<O>, S> Trailing<O, I, S> {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub struct TrailingParse<P, O: Unpin, R, T, S = O>(R, P, S, core::marker::PhantomData<(T, O)>);
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O>, T: AsyncParse<O>, S: Unpin + Copy>
     Future for TrailingParse<P, O, R, T, S>
 where
@@ -150,6 +161,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P, O: Offset + Unpin, R, T: AsyncParse<O>, S: Unpin> TakeReader<P, R>
     for TrailingParse<P, O, R, T, S>
 where
@@ -163,6 +175,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<O: Offset + Unpin, T: AsyncParse<O>> Trailing<O, T>
 where
     <T as Parsed>::Output<O>: Unpin,
@@ -195,6 +208,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<O: Offset + Unpin, T: AsyncParse<O>, S: Unpin> Trailing<O, T, S>
 where
     <T as Parsed>::Output<O>: Unpin,
@@ -208,12 +222,14 @@ where
     }
 }
 
+#[cfg(feature = "sync_parsing")]
 pub struct TrailingIterator<P, O, R: SwapOffsets<O>, T> {
     reader: BacktrackReader<O, TrailingReader<O, R>>,
     opts: P,
     _pd: core::marker::PhantomData<T>,
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<P, O: Offset, R: SwapOffsets<O> + Reader<O>, T> TrailingIterator<P, O, R, T> {
     pub fn from_trailing<S: Copy + TryInto<O>>(
         trailing: &Trailing<O, T, S>,
@@ -256,6 +272,7 @@ impl<P, O: Offset, R: SwapOffsets<O> + Reader<O>, T> TrailingIterator<P, O, R, T
     }
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<P: Options, O: Offset, T: Parse<O>, R: Reader<O> + SwapOffsets<O>> Iterator
     for TrailingIterator<P, O, R, T>
 {
@@ -270,6 +287,7 @@ impl<P: Options, O: Offset, T: Parse<O>, R: Reader<O> + SwapOffsets<O>> Iterator
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub struct AsyncTrailingIterator<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -285,6 +303,7 @@ pub struct AsyncTrailingIterator<
     >,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -334,6 +353,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -383,6 +403,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin,

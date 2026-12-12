@@ -78,9 +78,10 @@ impl MagicNumber {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "async_parsing", feature = "sync_parsing")))]
 const TEST_FILE: &str = "../telnet-raw.pcap";
 
+#[cfg(feature = "sync_parsing")]
 #[test]
 fn pcap() {
     #[cfg(feature = "std")]
@@ -120,6 +121,7 @@ fn pcap() {
     panic!()
 }
 
+#[cfg(feature = "async_parsing")]
 #[tokio::test]
 async fn pcap_async() {
     #[cfg(feature = "std")]

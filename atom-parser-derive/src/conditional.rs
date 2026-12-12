@@ -468,12 +468,14 @@ impl ConditionalVariant {
             .collect::<Vec<_>>();
 
         quote::quote! {
+            #[cfg(feature = "async_parsing")]
             pub enum #parse_name #parse_generics #parse_where_clause {
                 #(#state_machine_variants,)*
                 #nop_variant
                 PdStorage(::core::convert::Infallible, ::core::marker::PhantomData<( __Offset, #(#pd_generics,)* )>),
             }
 
+            #[cfg(feature = "async_parsing")]
             impl #parse_impl_generics ::#KRATE::reader::TakeReader<__Options, __Reader> for #parse_name #parse_ty_generics #parse_where_clause {
                 fn take_reader(self) -> (__Reader, __Options) {
                     unreachable!("reader should not be taken from nested state")
@@ -684,10 +686,12 @@ impl ConditionalVariant {
             async_generics.split_for_impl();
 
         quote::quote! {
+            #[cfg(feature = "sync_parsing")]
             impl #impl_generics #name #ty_generics #where_clause {
                 #(#sync_helper_fns)*
             }
 
+            #[cfg(feature = "async_parsing")]
             impl #async_impl_generics #name #async_ty_generics #async_where_clause {
                 #(#async_helper_fns)*
             }
@@ -888,11 +892,13 @@ impl Conditionals {
                     #(#nested)*
                     #(#variant_statemachines)*
 
+                    #[cfg(feature = "async_parsing")]
                     pub enum #parse_name #parse_generics #parse_where_clause {
                         #(#parse_vs)*
                         #none_parse_variant
                     }
 
+                    #[cfg(feature = "async_parsing")]
                     impl #parse_impl_generics ::#KRATE::reader::TakeReader<__Options, __Reader> for #parse_name #parse_ty_generics #parse_where_clause {
                         fn take_reader(self) -> (__Reader, __Options) {
                             unreachable!("reader should not be taken from nested state")
@@ -972,11 +978,13 @@ impl Conditionals {
                     #(#nested)*
                     #variant_statemachine
 
+                    #[cfg(feature = "async_parsing")]
                     pub enum #parse_name #parse_generics #parse_where_clause {
                         #parse_variant
                         #none_parse_variant
                     }
 
+                    #[cfg(feature = "async_parsing")]
                     impl #parse_impl_generics ::#KRATE::reader::TakeReader<__Options, __Reader> for #parse_name #parse_ty_generics #parse_where_clause {
                         fn take_reader(self) -> (__Reader, __Options) {
                             unreachable!("reader should not be taken from nested state")

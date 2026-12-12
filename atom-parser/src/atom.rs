@@ -1,7 +1,10 @@
-use crate::{
-    AsyncParse, AsyncSeek, AtomHeader, FourCC, Offset, Options, Parse, ParseError, Parsed,
-    PollReader, Readable, Reader, TakeReader, TrailingReader, TryFromIntError, impl_take_reader,
-};
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncParse, AsyncSeek, PollReader, Readable, TakeReader, impl_take_reader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{AtomHeader, Offset, Options, ParseError, TrailingReader, TryFromIntError};
+use crate::{FourCC, Parsed};
+#[cfg(feature = "sync_parsing")]
+use crate::{Parse, Reader};
 
 // an atom with an unknown FCC but known contents
 // - this is used for, e.g sample descriptions for quicktime
@@ -26,6 +29,7 @@ impl<T: Parsed> Parsed for AnonymousAtom<T> {
     type Output<O> = AnonymousAtom<T, O>;
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<O: Offset, I: Parse<O>> Parse<O> for AnonymousAtom<I> {
     fn parse<T: Reader<O>, P: Options>(
         reader: &mut T,
@@ -54,6 +58,7 @@ impl<O: Offset, I: Parse<O>> Parse<O> for AnonymousAtom<I> {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub enum AsyncAnonymousAtomParse<
     P: Options + Unpin,
     R: PollReader<O> + Unpin,
@@ -77,6 +82,7 @@ pub enum AsyncAnonymousAtomParse<
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options + Unpin, R: PollReader<O> + Unpin, T: AsyncParse<O>, O: Offset + Unpin> Future
     for AsyncAnonymousAtomParse<P, R, T, O>
 where
@@ -168,6 +174,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options + Unpin, R: PollReader<O> + Unpin, T: AsyncParse<O>, O: Offset + Unpin>
     TakeReader<P, R> for AsyncAnonymousAtomParse<P, R, T, O>
 where
@@ -187,6 +194,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<T: AsyncParse<O>, O: Offset + Unpin> AsyncParse<O> for AnonymousAtom<T>
 where
     <T as Parsed>::Output<O>: Unpin,

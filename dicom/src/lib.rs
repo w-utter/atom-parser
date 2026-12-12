@@ -91,7 +91,7 @@ impl<'a, T: atom_parser::Options> atom_parser::Options for WithTransferSyntax<'a
     }
 }
 
-enum TransferSyntax {
+pub enum TransferSyntax {
     // default (endianess not included)
     Implicit,
     Explicit,
@@ -180,10 +180,10 @@ impl TransferSyntaxCtx {
 }
 
 impl TransferSyntax {
-    fn is_implicit(&self) -> bool {
+    pub fn is_implicit(&self) -> bool {
         matches!(self, Self::Implicit)
     }
-    fn is_explicit(&self) -> bool {
+    pub fn is_explicit(&self) -> bool {
         !self.is_implicit()
     }
 }
@@ -203,9 +203,10 @@ make_atom! {
     struct GroupAndElement(Group, u16);
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "async_parsing", feature = "sync_parsing")))]
 const TEST_FILE: &str = "../0002.DCM";
 
+#[cfg(feature = "sync_parsing")]
 #[test]
 fn dicom() {
     #[cfg(feature = "std")]
@@ -244,6 +245,7 @@ fn dicom() {
 
 // FIXME: this needs increased default stack size (4mb seems to work)
 // otherwise this will overflow the stack
+#[cfg(feature = "async_parsing")]
 #[tokio::test]
 async fn dicom_async() {
     #[cfg(feature = "std")]

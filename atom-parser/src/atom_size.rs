@@ -1,4 +1,9 @@
-use crate::{Offset, Options, ParseError, PollReader, Reader, TakeReader, impl_take_reader};
+#[cfg(feature = "sync_parsing")]
+use crate::Reader;
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{Offset, Options, ParseError};
+#[cfg(feature = "async_parsing")]
+use crate::{PollReader, TakeReader, impl_take_reader};
 
 #[cfg(feature = "extended_sized_atoms")]
 use crate::{AsyncParse, IntegerParse, Parse};
@@ -41,10 +46,15 @@ impl AtomSize {
         }
     }
 
+    #[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
     const MIN_ATOM_SIZE_32: u32 = 8;
-    #[cfg(feature = "extended_sized_atoms")]
+    #[cfg(all(
+        feature = "extended_sized_atoms",
+        any(feature = "sync_parsing", feature = "async_parsing")
+    ))]
     const MIN_ATOM_SIZE_64: u64 = 16;
 
+    #[cfg(feature = "sync_parsing")]
     pub fn parse<O: Offset, T: Reader<O>, P: Options>(
         size: u32,
         reader: &mut T,
@@ -94,6 +104,7 @@ impl AtomSize {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     pub fn create_fut<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin>(
         size: u32,
         reader: R,
@@ -114,6 +125,7 @@ impl AtomSize {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub enum AtomSizeParse<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> {
     Waiting(u32, R, P, core::marker::PhantomData<O>),
     #[cfg(feature = "extended_sized_atoms")]
@@ -122,6 +134,7 @@ pub enum AtomSizeParse<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> +
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future
     for AtomSizeParse<P, O, R>
 {
@@ -198,6 +211,7 @@ impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> TakeReader<P, R>
     for AtomSizeParse<P, O, R>
 {

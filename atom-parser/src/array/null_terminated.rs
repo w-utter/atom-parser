@@ -1,7 +1,10 @@
-use crate::{
-    AsyncParse, Extent, Offset, Options, Parse, ParseError, Parsed, PollReader, Reader, TakeReader,
-    impl_take_reader,
-};
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncParse, PollReader, TakeReader, impl_take_reader};
+use crate::{Extent, Parsed};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{Offset, Options, ParseError};
+#[cfg(feature = "sync_parsing")]
+use crate::{Parse, Reader};
 
 pub struct NullTerminated<O, T> {
     offset: O,
@@ -32,6 +35,7 @@ impl<U, T> Parsed for NullTerminated<U, T> {
     type Output<O> = NullTerminated<U, T>;
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<O: Offset, I: Parse<O>> Parse<O> for NullTerminated<O, I>
 where
     <I as Parsed>::Output<O>: PartialEq,
@@ -58,6 +62,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub enum AsyncNullTerminatedParse<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -75,6 +80,7 @@ pub enum AsyncNullTerminatedParse<
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin, I: AsyncParse<O>> Future
     for AsyncNullTerminatedParse<P, O, R, I>
 where
@@ -135,6 +141,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin, I: AsyncParse<O>>
     TakeReader<P, R> for AsyncNullTerminatedParse<P, O, R, I>
 where
@@ -150,6 +157,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<O: Offset + Unpin, I: AsyncParse<O> + Unpin> AsyncParse<O> for NullTerminated<O, I>
 where
     <I as Parsed>::Output<O>: Unpin + PartialEq,

@@ -445,6 +445,7 @@ pub enum UnknownExplicitValue<O> {
 }
 
 impl<O: atom_parser::Offset> UnknownExplicitValue<O> {
+    #[cfg(feature = "sync_parsing")]
     pub fn parse_from_vr<R: atom_parser::Reader<O>, P: atom_parser::Options>(
         reader: &mut R,
         opts: &P,
@@ -586,6 +587,7 @@ impl<O: atom_parser::Offset> UnknownExplicitValue<O> {
         })
     }
 
+    #[cfg(feature = "sync_parsing")]
     pub fn parse<R: atom_parser::Reader<O>, P: atom_parser::Options>(
         reader: &mut R,
         opts: &P,
@@ -595,6 +597,7 @@ impl<O: atom_parser::Offset> UnknownExplicitValue<O> {
         Self::parse_from_vr(reader, opts, vr)
     }
 
+    #[cfg(feature = "async_parsing")]
     pub async fn parse_from_vr_async<
         R: atom_parser::AsyncReader<O> + Unpin,
         P: atom_parser::Options + Unpin,
@@ -740,6 +743,7 @@ impl<O: atom_parser::Offset> UnknownExplicitValue<O> {
         })
     }
 
+    #[cfg(feature = "async_parsing")]
     pub async fn parse_async<
         R: atom_parser::AsyncReader<O> + Unpin,
         P: atom_parser::Options + Unpin,
@@ -774,6 +778,7 @@ pub enum MaybeSequenced<T, O = usize> {
     Sequenced(ItemSequence<O>),
 }
 
+#[cfg(feature = "async_parsing")]
 pub struct AsyncMaybeSequencedParse<
     T: atom_parser::AsyncParse<O>,
     R: atom_parser::PollReader<O> + Unpin,
@@ -783,6 +788,7 @@ pub struct AsyncMaybeSequencedParse<
 where
     <T as atom_parser::Parsed>::Output<O>: Unpin;
 
+#[cfg(feature = "async_parsing")]
 impl<
     T: atom_parser::AsyncParse<O>,
     R: atom_parser::PollReader<O> + Unpin,
@@ -803,6 +809,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     T: atom_parser::AsyncParse<O>,
     R: atom_parser::PollReader<O> + Unpin,
@@ -820,6 +827,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<O: atom_parser::Offset + Unpin, T: atom_parser::AsyncParse<O>> atom_parser::AsyncParse<O>
     for MaybeSequenced<T>
 where
@@ -843,6 +851,7 @@ impl<T: atom_parser::Parsed> atom_parser::Parsed for MaybeSequenced<T> {
     type Output<O> = MaybeSequenced<<T as atom_parser::Parsed>::Output<O>, O>;
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<T: atom_parser::Parse<O>, O: atom_parser::Offset> atom_parser::Parse<O> for MaybeSequenced<T> {
     fn parse<R: atom_parser::Reader<O>, P: atom_parser::Options>(
         reader: &mut R,
@@ -861,6 +870,7 @@ impl<T, O> From<ItemSequence<O>> for MaybeSequenced<T, O> {
 pub trait SmallStringStorage<O: atom_parser::Offset> {
     const MAX_SIZE: usize;
     // FIXME: &mut [u8; Self::SIZE] would be preferred, but is gated behind a const generics flag
+    #[cfg(feature = "sync_parsing")]
     fn read<R: atom_parser::Reader<O>>(
         &self,
         reader: &mut R,
@@ -868,6 +878,7 @@ pub trait SmallStringStorage<O: atom_parser::Offset> {
     ) -> Result<usize, atom_parser::IoError>;
 
     #[allow(async_fn_in_trait)]
+    #[cfg(feature = "async_parsing")]
     async fn async_read<R: atom_parser::AsyncReader<O>>(
         &self,
         reader: &mut R,
@@ -882,6 +893,7 @@ macro_rules! small_string_storage {
         $(
             impl<O: atom_parser::Offset> SmallStringStorage<O> for $name<O> {
                 const MAX_SIZE: usize = $size;
+                #[cfg(feature = "sync_parsing")]
                 fn read<R: atom_parser::Reader<O>>(
                     &self,
                     reader: &mut R,
@@ -901,6 +913,7 @@ macro_rules! small_string_storage {
                     }
                 }
 
+                #[cfg(feature = "async_parsing")]
                 async fn async_read<R: atom_parser::AsyncReader<O>>(
                     &self,
                     reader: &mut R,

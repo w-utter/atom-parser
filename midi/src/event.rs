@@ -1,5 +1,15 @@
-use crate::{EndOfSystemExclusive, MetaEvent, RunCtx, SystemExclusive};
-use atom_parser::{AsyncReader, Offset, Options, ParseError, Parsed, Reader, Varint};
+use crate::{EndOfSystemExclusive, MetaEvent, SystemExclusive};
+
+#[cfg(any(feature = "async_parsing", feature = "sync_parsing"))]
+use crate::RunCtx;
+#[cfg(feature = "async_parsing")]
+use atom_parser::AsyncReader;
+#[cfg(feature = "sync_parsing")]
+use atom_parser::Reader;
+#[cfg(any(feature = "async_parsing", feature = "sync_parsing"))]
+use atom_parser::{Options, ParseError};
+
+use atom_parser::{Offset, Parsed, Varint};
 
 #[derive(Debug)]
 pub struct Event<O = usize> {
@@ -45,6 +55,7 @@ pub enum MidiEvent {
 }
 
 impl<O: Offset> Event<O> {
+    #[cfg(feature = "sync_parsing")]
     pub fn parse_with_run<R: Reader<O>, P: Options>(
         reader: &mut R,
         opts: P,
@@ -103,6 +114,7 @@ impl<O: Offset> Event<O> {
         }
     }
 
+    #[cfg(feature = "async_parsing")]
     pub async fn parse_with_run_async<R: AsyncReader<O> + Unpin, P: Options + Unpin>(
         reader: &mut R,
         opts: P,
@@ -173,6 +185,7 @@ impl<O: Offset> Event<O> {
     }
 }
 
+#[cfg(feature = "sync_parsing")]
 fn parse_single<O: Offset, R: Reader<O>, P: Options>(
     reader: &mut R,
     opts: P,
@@ -186,6 +199,7 @@ fn parse_single<O: Offset, R: Reader<O>, P: Options>(
     }
 }
 
+#[cfg(feature = "sync_parsing")]
 fn parse_double<O: Offset, R: Reader<O>, P: Options>(
     reader: &mut R,
     opts: P,
@@ -201,6 +215,7 @@ fn parse_double<O: Offset, R: Reader<O>, P: Options>(
     }
 }
 
+#[cfg(feature = "async_parsing")]
 async fn parse_single_async<O: Offset + Unpin, R: AsyncReader<O> + Unpin, P: Options + Unpin>(
     reader: &mut R,
     opts: P,
@@ -214,6 +229,7 @@ async fn parse_single_async<O: Offset + Unpin, R: AsyncReader<O> + Unpin, P: Opt
     }
 }
 
+#[cfg(feature = "async_parsing")]
 async fn parse_double_async<O: Offset + Unpin, R: AsyncReader<O> + Unpin, P: Options + Unpin>(
     reader: &mut R,
     opts: P,
@@ -230,6 +246,7 @@ async fn parse_double_async<O: Offset + Unpin, R: AsyncReader<O> + Unpin, P: Opt
 }
 
 impl MidiEvent {
+    #[cfg(feature = "sync_parsing")]
     pub fn parse_from_status<O: Offset, R: Reader<O>, P: Options>(
         reader: &mut R,
         opts: P,
@@ -274,6 +291,7 @@ impl MidiEvent {
         })
     }
 
+    #[cfg(feature = "async_parsing")]
     pub async fn parse_from_status_async<
         O: Offset + Unpin,
         R: AsyncReader<O> + Unpin,

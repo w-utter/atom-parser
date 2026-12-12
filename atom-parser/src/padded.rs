@@ -1,7 +1,10 @@
-use crate::{
-    AsyncParse, AsyncSeek, Offset, Options, Parse, ParseError, Parsed, PollReader, Readable,
-    Reader, TakeReader, TrailingReader, TryFromIntError, impl_take_reader,
-};
+use crate::Parsed;
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncParse, AsyncSeek, PollReader, Readable, TakeReader, impl_take_reader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{Offset, Options, ParseError, TrailingReader, TryFromIntError};
+#[cfg(feature = "sync_parsing")]
+use crate::{Parse, Reader};
 
 pub struct Padded<O, S, T> {
     _pd: core::marker::PhantomData<(O, S, T)>,
@@ -12,6 +15,7 @@ impl<U, S, T: Parsed> Parsed for Padded<U, S, T> {
 }
 
 // cant use parse here since it needs a size
+#[cfg(feature = "sync_parsing")]
 impl<O: Offset, S: TryInto<O>, T: Parse<O>> Padded<O, S, T> {
     pub fn parse_from_len<R: Reader<O>, P: Options>(
         size: S,
@@ -31,6 +35,7 @@ impl<O: Offset, S: TryInto<O>, T: Parse<O>> Padded<O, S, T> {
     }
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<O: Offset, T: Parse<O>> Padded<O, O, T> {
     pub fn parse_from_predicate<
         R: Reader<O>,
@@ -49,6 +54,7 @@ impl<O: Offset, T: Parse<O>> Padded<O, O, T> {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub enum AsyncPaddedParse<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -69,6 +75,7 @@ pub enum AsyncPaddedParse<
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -141,6 +148,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin, S, T: AsyncParse<O>>
     TakeReader<P, R> for AsyncPaddedParse<P, O, R, S, T>
 where
@@ -162,6 +170,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<O: Offset + Unpin, S: TryInto<O> + Unpin, T: AsyncParse<O>> Padded<O, S, T>
 where
     <T as Parsed>::Output<O>: Unpin,
@@ -176,6 +185,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<O: Offset + Unpin, T: AsyncParse<O>> Padded<O, O, T>
 where
     <T as Parsed>::Output<O>: Unpin,
@@ -195,6 +205,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub enum PaddedPredicateParse<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -216,6 +227,7 @@ pub enum PaddedPredicateParse<
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     T: AsyncParse<O> + Unpin,
     P: Options + Unpin,
@@ -278,6 +290,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     T: AsyncParse<O> + Unpin,
     P: Options + Unpin,

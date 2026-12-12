@@ -1,6 +1,9 @@
+#[cfg(feature = "async_parsing")]
 use crate::{Offset, Options, PollReader};
+
 pub type FourCC = crate::character_code::CharacterCode<4>;
 
+#[cfg(feature = "async_parsing")]
 #[allow(type_alias_bounds)]
 pub type FourCCParse<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> =
     crate::character_code::AsyncCharacterCodeParse<4, P, O, R>;

@@ -1,6 +1,10 @@
-use atom_parser::{
-    AsyncParse, Offset, Options, Parse, ParseError, Parsed, PollReader, Reader, TakeReader,
-};
+#[cfg(feature = "async_parsing")]
+use atom_parser::{AsyncParse, PollReader, TakeReader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use atom_parser::{Offset, Options};
+#[cfg(feature = "sync_parsing")]
+use atom_parser::{Parse, Reader};
+use atom_parser::{ParseError, Parsed};
 
 // a jpeg marker allows for leading fill/padded bytes (0x00/0xff)
 // so it needs a custom impl
@@ -9,6 +13,7 @@ impl Parsed for Marker {
     type Output<O> = Marker;
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<O: Offset> Parse<O> for Marker {
     fn parse<R: Reader<O>, P: Options>(reader: &mut R, options: P) -> Result<Self, ParseError> {
         let [pad, mut marker] = <[u8; 2] as Parse<O>>::parse(reader, &options)?;
@@ -22,6 +27,7 @@ impl<O: Offset> Parse<O> for Marker {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub enum AsyncMarkerParse<R: PollReader<O> + Unpin, P: Options + Unpin, O: Offset + Unpin> {
     Fast(<[u8; 2] as AsyncParse<O>>::Fut<P, R>),
     Padded(<u8 as AsyncParse<O>>::Fut<P, R>),
@@ -29,6 +35,7 @@ pub enum AsyncMarkerParse<R: PollReader<O> + Unpin, P: Options + Unpin, O: Offse
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<R: PollReader<O> + Unpin, P: Options + Unpin, O: Offset + Unpin> Future
     for AsyncMarkerParse<R, P, O>
 {
@@ -94,6 +101,7 @@ impl<R: PollReader<O> + Unpin, P: Options + Unpin, O: Offset + Unpin> Future
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<R: PollReader<O> + Unpin, P: Options + Unpin, O: Offset + Unpin> TakeReader<P, R>
     for AsyncMarkerParse<R, P, O>
 {
@@ -114,6 +122,7 @@ impl<R: PollReader<O> + Unpin, P: Options + Unpin, O: Offset + Unpin> TakeReader
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<O: Offset + Unpin> AsyncParse<O> for Marker {
     type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = AsyncMarkerParse<R, P, O>;
 
@@ -227,7 +236,7 @@ pub enum Marker {
 }
 
 impl Marker {
-    fn from_bits(bits: u8) -> Result<Self, ParseError> {
+    pub fn from_bits(bits: u8) -> Result<Self, ParseError> {
         Ok(match bits {
             0xc0 => Self::Sof(Sof::HuffmanBaselineDCT),
             0xc1 => Self::Sof(Sof::HuffmanExtendedSequentialDct),

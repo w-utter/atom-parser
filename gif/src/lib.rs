@@ -247,6 +247,7 @@ make_atom! {
 }
 
 impl<O: atom_parser::Offset> SubBlocks<O> {
+    #[cfg(feature = "sync_parsing")]
     pub fn read_into<R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>>(
         &self,
         mut reader: R,
@@ -267,6 +268,7 @@ impl<O: atom_parser::Offset> SubBlocks<O> {
         Ok(buf.into_boxed_slice())
     }
 
+    #[cfg(feature = "async_parsing")]
     pub async fn read_into_async<
         R: atom_parser::PollReader<O> + Unpin + atom_parser::SwapOffsets<O>,
     >(
@@ -310,9 +312,10 @@ make_atom! {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "async_parsing", feature = "sync_parsing")))]
 const TEST_FILE: &str = "../test_gif.gif";
 
+#[cfg(feature = "sync_parsing")]
 #[test]
 fn gif() {
     #[cfg(feature = "std")]
@@ -372,7 +375,6 @@ fn gif() {
                 // TODO: LZW decoding
             }
             Segment::Trailer(_) => {
-                use atom_parser::Reader;
                 if segment_iter.reader().remaining_size() > 0 {
                     panic!("more data after trailer")
                 }
@@ -384,6 +386,7 @@ fn gif() {
     panic!()
 }
 
+#[cfg(feature = "async_parsing")]
 #[tokio::test]
 async fn gif_async() {
     #[cfg(feature = "std")]
@@ -449,7 +452,6 @@ async fn gif_async() {
                 // TODO: LZW decoding
             }
             Segment::Trailer(_) => {
-                use atom_parser::PollReader;
                 if segment_iter.reader().remaining_size() > 0 {
                     panic!("more data after trailer")
                 }

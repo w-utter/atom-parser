@@ -1,7 +1,10 @@
-use crate::{
-    AsyncIterState, AsyncIterator, AsyncParse, BacktrackReader, Offset, Options, Parse, ParseError,
-    Parsed, PollReader, Reader, SizedChildren, SwapOffsets, TakeReader, impl_take_reader,
-};
+use crate::Parsed;
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncIterState, AsyncIterator, AsyncParse, PollReader, TakeReader, impl_take_reader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{BacktrackReader, Offset, Options, ParseError, SizedChildren, SwapOffsets};
+#[cfg(feature = "sync_parsing")]
+use crate::{Parse, Reader};
 
 pub trait ArraySize: Clone + Copy + core::ops::AddAssign + core::cmp::Ord {
     const ZERO: Self;
@@ -56,6 +59,7 @@ where
     }
 }
 
+#[cfg(feature = "sync_parsing")]
 pub struct DynamicArrayIter<P, O, R: SwapOffsets<O>, S: Parsed, I, const ZERO_RELATIVE: bool> {
     size: <S as Parsed>::Output<O>,
     current: <S as Parsed>::Output<O>,
@@ -65,6 +69,7 @@ pub struct DynamicArrayIter<P, O, R: SwapOffsets<O>, S: Parsed, I, const ZERO_RE
     _pd: core::marker::PhantomData<I>,
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<P, O: Offset, R: SwapOffsets<O>, S: Parsed, I, const ZERO_RELATIVE: bool>
     DynamicArrayIter<P, O, R, S, I, ZERO_RELATIVE>
 where
@@ -100,6 +105,7 @@ where
     }
 }
 
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 fn dynamic_array_iter_has_next<const ZERO_RELATIVE: bool, S: ArraySize>(
     current: &mut S,
     max_size: &S,
@@ -129,6 +135,7 @@ fn dynamic_array_iter_has_next<const ZERO_RELATIVE: bool, S: ArraySize>(
     true
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<
     P: Options,
     O: Offset,
@@ -155,6 +162,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub struct AsyncDynamicArrayIter<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -172,6 +180,7 @@ pub struct AsyncDynamicArrayIter<
     state: AsyncIterState<P, BacktrackReader<O, R>, I::Fut<P, BacktrackReader<O, R>>>,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -226,6 +235,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -287,6 +297,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -307,6 +318,7 @@ where
     }
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<O: Offset, I: Parse<O> + Unpin, S: Parse<O> + Unpin, const ZERO_RELATIVE: bool> Parse<O>
     for DynamicArray<O, S, I, ZERO_RELATIVE>
 where
@@ -333,6 +345,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub enum DynamicArrayParse<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -356,6 +369,7 @@ pub enum DynamicArrayParse<
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -472,6 +486,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin,
@@ -495,6 +510,7 @@ where
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     O: Offset + Unpin,
     S: AsyncParse<O> + Unpin,

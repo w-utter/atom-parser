@@ -236,9 +236,10 @@ impl<O> Frame<O> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "async_parsing", feature = "sync_parsing")))]
 const TEST_FILE: &str = "../webp_test_2.webp";
 
+#[cfg(feature = "sync_parsing")]
 #[test]
 fn webp() {
     #[cfg(feature = "std")]
@@ -387,6 +388,7 @@ fn webp() {
     panic!()
 }
 
+#[cfg(feature = "async_parsing")]
 #[tokio::test]
 async fn webp_async() {
     #[cfg(feature = "std")]

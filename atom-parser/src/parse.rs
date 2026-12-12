@@ -1,5 +1,11 @@
-use crate::{AsyncReader, Offset, Options, ParseError, PollReader, Reader, TakeReader};
+#[cfg(feature = "sync_parsing")]
+use crate::Reader;
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncReader, PollReader, TakeReader};
+#[cfg(any(feature = "async_parsing", feature = "sync_parsing"))]
+use crate::{Offset, Options, ParseError};
 
+#[cfg(feature = "sync_parsing")]
 pub trait Parse<O: Offset>: Sized + Parsed {
     fn parse<T: Reader<O>, P: Options>(
         reader: &mut T,
@@ -7,6 +13,7 @@ pub trait Parse<O: Offset>: Sized + Parsed {
     ) -> Result<<Self as Parsed>::Output<O>, ParseError>;
 }
 
+#[cfg(feature = "async_parsing")]
 pub trait AsyncParse<O: Offset + Unpin>: Sized + Parsed
 where
     <Self as Parsed>::Output<O>: Unpin,

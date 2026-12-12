@@ -1022,6 +1022,7 @@ impl AtomField {
                                 }
                             }),
                             quote! {
+                                #[cfg(feature = "sync_parsing")]
                                 impl <__Offset: ::#KRATE::reader::Offset> ::#KRATE::parse::Parse<__Offset> for Child {
                                     fn parse<__Reader: ::#KRATE::reader::Reader<__Offset>, __Options: ::#KRATE::parse_options::Options>(reader: &mut __Reader, opts: __Options) -> ::core::result::Result<<Self as ::#KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::error::ParseError> {
                                         let atom = ::#KRATE::atom_header::AtomHeader::parse(reader, &opts)?;
@@ -1046,6 +1047,7 @@ impl AtomField {
                                     }
                                 }
 
+                                #[cfg(feature = "async_parsing")]
                                 pub enum AsyncChildParse<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> {
                                     AtomHeader(<::#KRATE::atom_header::AtomHeader as ::#KRATE::parse::AsyncParse<__Offset>>::Fut<__Options, __Reader>),
                                     #(#async_sm)*
@@ -1054,6 +1056,7 @@ impl AtomField {
                                     Empty,
                                 }
 
+                                #[cfg(feature = "async_parsing")]
                                 impl <__Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin> ::#KRATE::parse::AsyncParse<__Offset> for Child {
                                     type Fut<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> = AsyncChildParse<__Options, __Offset, __Reader>;
                                     fn create_fut<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin>(reader: __Reader, opts: __Options) -> Self::Fut<__Options, __Reader> {
@@ -1061,6 +1064,7 @@ impl AtomField {
                                     }
                                 }
 
+                                #[cfg(feature = "async_parsing")]
                                 impl <__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> AsyncChildParse<__Options, __Offset, __Reader> {
                                     pub fn reader(&mut self) -> &mut ::#KRATE::reader::TrailingReader<__Offset, __Reader> {
                                         match self {
@@ -1070,6 +1074,7 @@ impl AtomField {
                                     }
                                 }
 
+                                #[cfg(feature = "async_parsing")]
                                 impl <__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> ::#KRATE::reader::TakeReader<__Options, __Reader> for AsyncChildParse<__Options, __Offset, __Reader> {
                                     fn take_reader(self) -> (__Reader, __Options) {
                                         match self {
@@ -1114,6 +1119,7 @@ impl AtomField {
                         (
                             None,
                             quote! {
+                                #[cfg(feature = "async_parsing")]
                                 pub enum #async_children_name<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> {
                                     #(#async_sm)*
                                     Seek(<#children_name as #KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::reader::AsyncSeek<__Offset, __Reader>, __Options),
@@ -1121,6 +1127,7 @@ impl AtomField {
                                     Empty,
                                 }
 
+                                #[cfg(feature = "async_parsing")]
                                 pub enum #async_children_name_with_len<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> {
                                     #(#async_sm_with_len)*
                                     Seek(<#children_name as #KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::reader::AsyncSeek<__Offset, __Reader>, __Options),
@@ -1128,6 +1135,7 @@ impl AtomField {
                                     Empty,
                                 }
 
+                                #[cfg(feature = "async_parsing")]
                                 impl <__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> ::#KRATE::reader::TakeReader<__Options, __Reader> for #async_children_name<__Options, __Offset, __Reader> {
                                     fn take_reader(self) -> (__Reader, __Options) {
                                         match self {
@@ -1145,6 +1153,7 @@ impl AtomField {
                                     }
                                 }
 
+                                #[cfg(feature = "async_parsing")]
                                 impl <__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> ::#KRATE::reader::TakeReader<__Options, __Reader> for #async_children_name_with_len<__Options, __Offset, ::#KRATE::reader::TrailingReader<__Offset, __Reader>> {
                                     fn take_reader(self) -> (__Reader, __Options) {
                                         match self {
@@ -1162,6 +1171,7 @@ impl AtomField {
                                     }
                                 }
 
+                                #[cfg(feature = "async_parsing")]
                                 impl <__Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin> ::#KRATE::parse::AsyncParse<__Offset> for #children_name {
                                     type Fut<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> = #async_children_name<__Options, __Offset, __Reader>;
                                     fn create_fut<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin>(reader: __Reader, opts: __Options) -> Self::Fut<__Options, __Reader> {
@@ -1169,6 +1179,7 @@ impl AtomField {
                                     }
                                 }
 
+                                #[cfg(feature = "async_parsing")]
                                 impl <__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> Future for #async_children_name_with_len<__Options, __Offset, ::#KRATE::reader::TrailingReader<__Offset, __Reader>> {
                                     type Output = ::core::result::Result<<#children_name as ::#KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::error::ParseError>;
                                     fn poll(mut self: ::core::pin::Pin<&mut Self>, cx: &mut ::core::task::Context<'_>) -> ::core::task::Poll<Self::Output> {
@@ -1230,6 +1241,7 @@ impl AtomField {
                         type Output<__Offset> = #children_name<__Offset>;
                     }
 
+                    #[cfg(feature = "async_parsing")]
                     impl <__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> Future for #async_children_name<__Options, __Offset, __Reader> {
                         type Output = ::core::result::Result<<#children_name as ::#KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::error::ParseError>;
                         fn poll(mut self: ::core::pin::Pin<&mut Self>, cx: &mut ::core::task::Context<'_>) -> ::core::task::Poll<Self::Output> {
@@ -2297,6 +2309,7 @@ pub fn format_parse_impl(
     let check_hash = ErrorDetection::format_hash_check(error_detection);
 
     quote::quote! {
+        #[cfg(feature = "sync_parsing")]
         impl #impl_generics ::#KRATE::parse::Parse<__Offset> for #name #parse_generics #where_clause {
             fn parse<__Reader: ::#KRATE::reader::Reader<__Offset>, __Options: ::#KRATE::parse_options::Options>(reader: &mut __Reader, opts: __Options) -> ::core::result::Result<<Self as ::#KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::error::ParseError> {
                 #hasher
@@ -4146,6 +4159,7 @@ pub fn format_async_statemachine(
     let hasher = error_detection.map(ErrorDetection::create_hasher);
 
     quote! {
+        #[cfg(feature = "async_parsing")]
         pub enum #parse_name #generics #where_clause {
             #(#state_machine_variants,)*
             #nop_variant
@@ -4153,6 +4167,7 @@ pub fn format_async_statemachine(
             Empty,
         }
 
+        #[cfg(feature = "async_parsing")]
         impl #impl_generics Future for #parse_name #type_generics #where_clause {
             type Output = ::core::result::Result<<#struct_name #struct_ty_generics as ::#KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::error::ParseError>;
             fn poll(mut self: ::core::pin::Pin<&mut Self>, cx: &mut ::core::task::Context<'_>) -> ::core::task::Poll<Self::Output> {
@@ -4168,6 +4183,7 @@ pub fn format_async_statemachine(
             }
         }
 
+        #[cfg(feature = "async_parsing")]
         impl #parse_impl_generics ::#KRATE::parse::AsyncParse<__Offset> for #struct_name #struct_ty_generics #struct_where_clause {
             type Fut<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> = #parse_name #type_generics ;
             fn create_fut<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin>(reader: __Reader, opts: __Options) -> Self::Fut<__Options, __Reader> {
@@ -4178,6 +4194,7 @@ pub fn format_async_statemachine(
             }
         }
 
+        #[cfg(feature = "async_parsing")]
         impl #impl_generics ::#KRATE::reader::TakeReader<__Options, __Reader> for #parse_name #type_generics #where_clause {
             fn take_reader(self) -> (__Reader, __Options) {
                 match self {

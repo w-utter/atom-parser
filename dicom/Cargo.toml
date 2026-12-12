@@ -7,15 +7,17 @@ edition = "2024"
 store_unknown_fields = []
 std = ["atom-parser/std"]
 
-[dev-dependencies]
-tokio-stream = "0.1"
+sync_parsing = ["atom-parser/sync_parsing"]
+async_parsing = ["atom-parser/async_parsing", "dep:tokio"]
 
+[dev-dependencies]
 # used for generating the dicom dictionary
 reqwest = { version = "0.12", features = ["blocking"] }
 scraper = "0.20"
+tokio-stream = "0.1"
 
 [dependencies]
 atom-parser = { path = "../atom-parser", features = ["provided_readers", "alloc"] }
 
 # only for async runtime and for `StreamExt`
-tokio = {version = "1.53", features = ["rt", "macros", "fs"]}
+tokio = {version = "1.53", features = ["rt", "macros", "fs"], optional = true}

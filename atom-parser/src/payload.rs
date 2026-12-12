@@ -1,7 +1,10 @@
-use crate::{
-    AsyncSeek, Extent, Offset, Options, ParseError, PollReader, Reader, TakeReader,
-    TryFromIntError, impl_take_reader,
-};
+#[cfg(feature = "sync_parsing")]
+use crate::Reader;
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncSeek, PollReader, TakeReader, impl_take_reader};
+use crate::{Extent, Offset};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{Options, ParseError, TryFromIntError};
 
 #[derive(Debug)]
 pub struct Payload<O, S = O> {
@@ -26,6 +29,7 @@ impl<O: Offset, S: Copy> Payload<O, S> {
     }
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<O: Offset> Payload<O> {
     pub fn parse<T: Reader<O>, P: Options>(reader: &mut T, _: P) -> Result<Self, ParseError> {
         let offset = reader.offset();
@@ -51,6 +55,7 @@ impl<O: Offset> Payload<O> {
     }
 }
 
+#[cfg(feature = "sync_parsing")]
 impl<O: Offset + core::convert::TryFrom<S>, S: Copy> Payload<O, S> {
     pub fn parse_from_len<T: Reader<O>, P: Options>(
         size: S,
@@ -67,6 +72,7 @@ impl<O: Offset + core::convert::TryFrom<S>, S: Copy> Payload<O, S> {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub struct PayloadPredicateParse<
     P,
     O: Unpin,
@@ -80,6 +86,7 @@ pub struct PayloadPredicateParse<
     crate::reader::async_reader::AsyncReadUntil<F, R, O, M, ADVANCE_AFTER_PREDICATE>,
 );
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     F: FnMut(&[u8; M]) -> bool + Unpin,
@@ -102,6 +109,7 @@ impl<
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     F: FnMut(&[u8; M]) -> bool + Unpin,
@@ -119,6 +127,7 @@ impl<
     }
 }
 
+#[cfg(feature = "async_parsing")]
 pub enum PayloadParse<P, O: Unpin, R, S = O> {
     Waiting(R, P, O, S),
     Seek(P, O, S, AsyncSeek<O, R>),
@@ -126,6 +135,7 @@ pub enum PayloadParse<P, O: Unpin, R, S = O> {
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 impl<
     P: Options + Unpin,
     O: Offset + Unpin + core::convert::TryFrom<S>,
@@ -174,6 +184,7 @@ impl<
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<P, O: Unpin, R, S> TakeReader<P, R> for PayloadParse<P, O, R, S> {
     impl_take_reader! {}
 
@@ -187,6 +198,7 @@ impl<P, O: Unpin, R, S> TakeReader<P, R> for PayloadParse<P, O, R, S> {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<O: Offset + Unpin> Payload<O> {
     pub fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(
         reader: R,
@@ -216,6 +228,7 @@ impl<O: Offset + Unpin> Payload<O> {
     }
 }
 
+#[cfg(feature = "async_parsing")]
 impl<O: Offset + Unpin, S> Payload<O, S> {
     pub fn create_fut_from_len<P: Options + Unpin, R: PollReader<O> + Unpin>(
         len: S,

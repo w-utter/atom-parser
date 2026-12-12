@@ -1,6 +1,7 @@
 use atom_parser::{FourCC, Varint, make_atom};
 
 mod chunk_size;
+#[cfg(any(feature = "async_parsing", feature = "sync_parsing"))]
 use chunk_size::ChunkSize;
 
 make_atom! {
@@ -488,9 +489,10 @@ make_atom! {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "async_parsing", feature = "sync_parsing")))]
 const TEST_FILE: &str = "../sound.caf";
 
+#[cfg(feature = "sync_parsing")]
 #[test]
 fn caf() {
     #[cfg(feature = "std")]
@@ -515,6 +517,7 @@ fn caf() {
     panic!()
 }
 
+#[cfg(feature = "async_parsing")]
 #[tokio::test]
 async fn caf_async() {
     #[cfg(feature = "std")]

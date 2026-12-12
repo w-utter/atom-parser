@@ -1,7 +1,10 @@
-use crate::{
-    AsyncParse, FullHasher, IoError, Offset, Options, Parse, ParseError, Parsed, PollReader,
-    Reader, TakeReader,
-};
+use crate::Parsed;
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncParse, PollReader, TakeReader};
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
+use crate::{FullHasher, IoError, Offset, Options, ParseError};
+#[cfg(feature = "sync_parsing")]
+use crate::{Parse, Reader};
 
 /// variable length encoded integer with `T` as its storage
 /// see protobuf encoding docs for more info
@@ -10,12 +13,14 @@ pub struct Varint<T>(core::marker::PhantomData<T>);
 /// see protobuf encoding docs for more info
 pub struct ZigZag<T>(core::marker::PhantomData<T>);
 
+#[cfg(feature = "async_parsing")]
 pub enum AsyncVarintParse<T, P, R, O> {
     Reading(R, VarintHasher<T, P>, core::marker::PhantomData<O>),
     Done(R, P),
     Empty,
 }
 
+#[cfg(feature = "async_parsing")]
 pub struct AsyncZigZagParse<T, P, R, O>(AsyncVarintParse<T, P, R, O>);
 
 macro_rules! zigzag_encoding {
@@ -29,6 +34,7 @@ macro_rules! zigzag_encoding {
             impl Parsed for ZigZag<$t> {
                 type Output<O> = $t;
             }
+            #[cfg(feature = "sync_parsing")]
             impl <O: Offset> Parse<O> for ZigZag<$t> {
                 fn parse<R: Reader<O>, P: Options>(
                     reader: &mut R,
@@ -39,6 +45,7 @@ macro_rules! zigzag_encoding {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <P: Options + Unpin, R: PollReader<O> + Unpin, O: Offset + Unpin> Future for AsyncZigZagParse<$t, P, R, O> {
                 type Output = Result<$t, ParseError>;
                 fn poll(mut self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<Self::Output> {
@@ -47,6 +54,7 @@ macro_rules! zigzag_encoding {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <P: Options + Unpin, R: PollReader<O> + Unpin, O: Offset + Unpin> TakeReader<P, R> for AsyncZigZagParse<$t, P, R, O> {
                 fn take_reader(self) -> (R, P) {
                     self.0.take_reader()
@@ -57,6 +65,7 @@ macro_rules! zigzag_encoding {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <O: Offset + Unpin> AsyncParse<O> for ZigZag<$t> {
                 type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = AsyncZigZagParse<$t, P, R, O>;
                 fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(
@@ -70,12 +79,14 @@ macro_rules! zigzag_encoding {
     }
 }
 
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 pub struct VarintHasher<T, P> {
     accum: T,
     shift: u8,
     opts: P,
 }
 
+#[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 impl<T: Default, P> VarintHasher<T, P> {
     fn new(opts: P) -> Self {
         Self {
@@ -93,6 +104,7 @@ macro_rules! varint_encoding {
                 type Output<O> = $t;
             }
 
+            #[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
             impl <P: Options> FullHasher for VarintHasher<$t, P> {
                 type Hash = $t;
                 fn finish(self) -> Self::Hash {
@@ -117,6 +129,7 @@ macro_rules! varint_encoding {
                 }
             }
 
+            #[cfg(feature = "sync_parsing")]
             impl <O: Offset> Parse<O> for Varint<$t> {
                 fn parse<R: Reader<O>, P: Options>(
                     reader: &mut R,
@@ -136,6 +149,7 @@ macro_rules! varint_encoding {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <P: Options + Unpin, R: PollReader<O> + Unpin, O: Offset + Unpin> Future for AsyncVarintParse<$t, P, R, O> {
                 type Output = Result<$t, ParseError>;
                 fn poll(mut self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<Self::Output> {
@@ -174,6 +188,7 @@ macro_rules! varint_encoding {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <P: Options + Unpin, R: PollReader<O> + Unpin, O: Offset + Unpin> TakeReader<P, R> for AsyncVarintParse<$t, P, R, O> {
                 fn take_reader(self) -> (R, P) {
                     match self {
@@ -190,6 +205,7 @@ macro_rules! varint_encoding {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <O: Offset + Unpin> AsyncParse<O> for Varint<$t> {
                 type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = AsyncVarintParse<$t, P, R, O>;
                 fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(

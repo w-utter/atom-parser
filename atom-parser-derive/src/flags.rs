@@ -317,10 +317,12 @@ impl FlagList {
         );
 
         quote! {
+            #[cfg(feature = "async_parsing")]
             pub struct #parse_name<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> {
                 inner: <#parse_repr as ::#KRATE::parse::AsyncParse<__Offset>>::Fut<#options_ty, __Reader>,
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + Unpin> Future for #parse_name <__Options, __Offset, __Reader> {
                 type Output = ::core::result::Result<#name, ::#KRATE::error::ParseError>;
                 fn poll(mut self: ::core::pin::Pin<&mut Self>, cx: &mut ::core::task::Context<'_>) -> ::core::task::Poll<Self::Output> {
@@ -335,6 +337,7 @@ impl FlagList {
                 type Output<__Offset> = #name;
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <__Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin> ::#KRATE::parse::AsyncParse<__Offset> for #name {
                 type Fut<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> = #parse_name<__Options, __Offset, __Reader>;
                 fn create_fut<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin>(reader: __Reader, opts: __Options) -> Self::Fut<__Options, __Reader> {
@@ -344,6 +347,7 @@ impl FlagList {
                 }
             }
 
+            #[cfg(feature = "async_parsing")]
             impl <__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + Unpin> ::#KRATE::reader::TakeReader<__Options, __Reader> for #parse_name<__Options, __Offset, __Reader> {
                 fn take_reader(self) -> (__Reader, __Options) {
                     let (reader, opts) = self.inner.take_reader();

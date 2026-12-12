@@ -109,20 +109,22 @@ fn null_terminated() {
             after: u8,
         }
     }
-
-    let bytes = vec![
-        0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 0, 128,
-    ];
-    let mut r = atom_parser::InMemoryReader::from_buf(bytes);
-    let opts = atom_parser::ParseOptions::default();
-    use atom_parser::Parse;
-    let a = A::parse(&mut r, &opts).unwrap();
-    let nums = a
-        .null_terminated(&mut r, &opts)
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert_eq!(nums, vec![1, 2, 3, 4]);
-    assert_eq!(a.after, 128);
+    #[cfg(feature = "sync_parsing")]
+    {
+        let bytes = vec![
+            0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 0, 128,
+        ];
+        let mut r = atom_parser::InMemoryReader::from_buf(bytes);
+        let opts = atom_parser::ParseOptions::default();
+        use atom_parser::Parse;
+        let a = A::parse(&mut r, &opts).unwrap();
+        let nums = a
+            .null_terminated(&mut r, &opts)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(nums, vec![1, 2, 3, 4]);
+        assert_eq!(a.after, 128);
+    }
 }
 
 #[cfg(all(feature = "alloc", feature = "provided_readers"))]
@@ -141,14 +143,18 @@ fn padding() {
             padded: u8,
         }
     }
-    let bytes = vec![0, 0, 0, 2, 100, 123, 0, 200];
 
-    let mut r = atom_parser::InMemoryReader::from_buf(bytes);
-    let opts = atom_parser::ParseOptions::default();
-    use atom_parser::Parse;
-    let padded = Padded::parse(&mut r, &opts).unwrap();
-    assert_eq!(padded.padded.padded, 100);
-    assert_eq!(padded.after, 200);
+    #[cfg(feature = "sync_parsing")]
+    {
+        let bytes = vec![0, 0, 0, 2, 100, 123, 0, 200];
+
+        let mut r = atom_parser::InMemoryReader::from_buf(bytes);
+        let opts = atom_parser::ParseOptions::default();
+        use atom_parser::Parse;
+        let padded = Padded::parse(&mut r, &opts).unwrap();
+        assert_eq!(padded.padded.padded, 100);
+        assert_eq!(padded.after, 200);
+    }
 }
 
 #[cfg(all(feature = "alloc", feature = "provided_readers"))]
@@ -165,32 +171,35 @@ fn varint() {
         }
     }
 
-    let bytes = vec![0x7f, 0x7f];
-    let mut r = atom_parser::InMemoryReader::from_buf(bytes);
-    let opts = atom_parser::ParseOptions::default();
-    use atom_parser::Parse;
-    let varints = Varints::parse(&mut r, &opts).unwrap();
-    assert_eq!(
-        varints,
-        Varints {
-            v1: 127,
-            v2: 127,
-            _offset: core::marker::PhantomData,
-        }
-    );
+    #[cfg(feature = "sync_parsing")]
+    {
+        let bytes = vec![0x7f, 0x7f];
+        let mut r = atom_parser::InMemoryReader::from_buf(bytes);
+        let opts = atom_parser::ParseOptions::default();
+        use atom_parser::Parse;
+        let varints = Varints::parse(&mut r, &opts).unwrap();
+        assert_eq!(
+            varints,
+            Varints {
+                v1: 127,
+                v2: 127,
+                _offset: core::marker::PhantomData,
+            }
+        );
 
-    let bytes = vec![0xf0, 0x7f, 0xf0, 0x7f];
-    let mut r = atom_parser::InMemoryReader::from_buf(bytes);
-    let opts = atom_parser::ParseOptions::default();
-    let varints = Varints::parse(&mut r, &opts).unwrap();
-    assert_eq!(
-        varints,
-        Varints {
-            v1: 16368,
-            v2: 14463,
-            _offset: core::marker::PhantomData,
-        }
-    );
+        let bytes = vec![0xf0, 0x7f, 0xf0, 0x7f];
+        let mut r = atom_parser::InMemoryReader::from_buf(bytes);
+        let opts = atom_parser::ParseOptions::default();
+        let varints = Varints::parse(&mut r, &opts).unwrap();
+        assert_eq!(
+            varints,
+            Varints {
+                v1: 16368,
+                v2: 14463,
+                _offset: core::marker::PhantomData,
+            }
+        );
+    }
 }
 
 #[cfg(all(feature = "alloc", feature = "provided_readers"))]
@@ -207,44 +216,47 @@ fn zigzag() {
         }
     }
 
-    use atom_parser::Parse;
+    #[cfg(feature = "sync_parsing")]
+    {
+        use atom_parser::Parse;
 
-    let bytes = vec![0x7f, 0x7f];
-    let mut r = atom_parser::InMemoryReader::from_buf(bytes);
-    let opts = atom_parser::ParseOptions::default();
-    let zigzag = ZigZagEncoded::parse(&mut r, &opts).unwrap();
-    assert_eq!(
-        zigzag,
-        ZigZagEncoded {
-            v1: -64,
-            v2: -64,
-            _offset: core::marker::PhantomData,
-        }
-    );
+        let bytes = vec![0x7f, 0x7f];
+        let mut r = atom_parser::InMemoryReader::from_buf(bytes);
+        let opts = atom_parser::ParseOptions::default();
+        let zigzag = ZigZagEncoded::parse(&mut r, &opts).unwrap();
+        assert_eq!(
+            zigzag,
+            ZigZagEncoded {
+                v1: -64,
+                v2: -64,
+                _offset: core::marker::PhantomData,
+            }
+        );
 
-    let bytes = vec![0xac, 0x02, 0xac, 0x02];
-    let mut r = atom_parser::InMemoryReader::from_buf(bytes);
-    let opts = atom_parser::ParseOptions::default();
-    let zigzag = ZigZagEncoded::parse(&mut r, &opts).unwrap();
-    assert_eq!(
-        zigzag,
-        ZigZagEncoded {
-            v1: 150,
-            v2: 2817,
-            _offset: core::marker::PhantomData,
-        }
-    );
+        let bytes = vec![0xac, 0x02, 0xac, 0x02];
+        let mut r = atom_parser::InMemoryReader::from_buf(bytes);
+        let opts = atom_parser::ParseOptions::default();
+        let zigzag = ZigZagEncoded::parse(&mut r, &opts).unwrap();
+        assert_eq!(
+            zigzag,
+            ZigZagEncoded {
+                v1: 150,
+                v2: 2817,
+                _offset: core::marker::PhantomData,
+            }
+        );
 
-    let bytes = vec![0xab, 0x02, 0xab, 0x02];
-    let mut r = atom_parser::InMemoryReader::from_buf(bytes);
-    let opts = atom_parser::ParseOptions::default();
-    let zigzag = ZigZagEncoded::parse(&mut r, &opts).unwrap();
-    assert_eq!(
-        zigzag,
-        ZigZagEncoded {
-            v1: -150,
-            v2: -2817,
-            _offset: core::marker::PhantomData,
-        }
-    );
+        let bytes = vec![0xab, 0x02, 0xab, 0x02];
+        let mut r = atom_parser::InMemoryReader::from_buf(bytes);
+        let opts = atom_parser::ParseOptions::default();
+        let zigzag = ZigZagEncoded::parse(&mut r, &opts).unwrap();
+        assert_eq!(
+            zigzag,
+            ZigZagEncoded {
+                v1: -150,
+                v2: 2753,
+                _offset: core::marker::PhantomData,
+            }
+        );
+    }
 }
