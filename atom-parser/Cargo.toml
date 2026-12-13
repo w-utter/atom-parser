@@ -5,7 +5,6 @@ edition = "2024"
 
 [features]
 extended_sized_atoms = []
-store_unknown_fields = []
 provided_readers = []
 alloc = []
 std = ["alloc"]
