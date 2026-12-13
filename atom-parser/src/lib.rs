@@ -125,6 +125,7 @@ pub use hash::{CombinedHasher, FullHasher, Hasher};
 pub mod varint;
 pub use varint::{Varint, ZigZag};
 
+#[cfg(feature = "derive")]
 pub use atom_parser_derive::make_atom;
 #[cfg(feature = "async_parsing")]
 pub use futures_core::Stream as AsyncIterator;
