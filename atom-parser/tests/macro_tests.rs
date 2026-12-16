@@ -178,14 +178,7 @@ fn varint() {
         let opts = atom_parser::ParseOptions::default();
         use atom_parser::Parse;
         let varints = Varints::parse(&mut r, &opts).unwrap();
-        assert_eq!(
-            varints,
-            Varints {
-                v1: 127,
-                v2: 127,
-                _offset: core::marker::PhantomData,
-            }
-        );
+        assert_eq!(varints, Varints { v1: 127, v2: 127 });
 
         let bytes = vec![0xf0, 0x7f, 0xf0, 0x7f];
         let mut r = atom_parser::InMemoryReader::from_buf(bytes);
@@ -196,7 +189,6 @@ fn varint() {
             Varints {
                 v1: 16368,
                 v2: 14463,
-                _offset: core::marker::PhantomData,
             }
         );
     }
@@ -224,39 +216,18 @@ fn zigzag() {
         let mut r = atom_parser::InMemoryReader::from_buf(bytes);
         let opts = atom_parser::ParseOptions::default();
         let zigzag = ZigZagEncoded::parse(&mut r, &opts).unwrap();
-        assert_eq!(
-            zigzag,
-            ZigZagEncoded {
-                v1: -64,
-                v2: -64,
-                _offset: core::marker::PhantomData,
-            }
-        );
+        assert_eq!(zigzag, ZigZagEncoded { v1: -64, v2: -64 });
 
         let bytes = vec![0xac, 0x02, 0xac, 0x02];
         let mut r = atom_parser::InMemoryReader::from_buf(bytes);
         let opts = atom_parser::ParseOptions::default();
         let zigzag = ZigZagEncoded::parse(&mut r, &opts).unwrap();
-        assert_eq!(
-            zigzag,
-            ZigZagEncoded {
-                v1: 150,
-                v2: 2817,
-                _offset: core::marker::PhantomData,
-            }
-        );
+        assert_eq!(zigzag, ZigZagEncoded { v1: 150, v2: 2817 });
 
         let bytes = vec![0xab, 0x02, 0xab, 0x02];
         let mut r = atom_parser::InMemoryReader::from_buf(bytes);
         let opts = atom_parser::ParseOptions::default();
         let zigzag = ZigZagEncoded::parse(&mut r, &opts).unwrap();
-        assert_eq!(
-            zigzag,
-            ZigZagEncoded {
-                v1: -150,
-                v2: 2753,
-                _offset: core::marker::PhantomData,
-            }
-        );
+        assert_eq!(zigzag, ZigZagEncoded { v1: -150, v2: 2753 });
     }
 }

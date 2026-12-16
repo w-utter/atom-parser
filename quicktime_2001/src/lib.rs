@@ -1159,7 +1159,6 @@ impl<O: atom_parser::Offset> SampleDescriptionEntry<UnknownSampleDesciption, O> 
         Ok(SampleDescriptionEntry {
             data_reference_index: self.data_reference_index,
             description,
-            _offset: core::marker::PhantomData,
         })
     }
 
@@ -1184,7 +1183,6 @@ impl<O: atom_parser::Offset> SampleDescriptionEntry<UnknownSampleDesciption, O> 
         Ok(SampleDescriptionEntry {
             data_reference_index: self.data_reference_index,
             description,
-            _offset: core::marker::PhantomData,
         })
     }
 
@@ -2187,7 +2185,7 @@ pub enum MediaKind<O> {
         handler_ref: HandlerReference<O>,
     },
     Base {
-        header: BaseMediaInformationHeader<O>,
+        header: BaseMediaInformationHeader,
         info: BaseMediaInformation<O>,
         timecode: Option<TimecodeMediaInformation<O>>,
         handler_ref: Option<HandlerReference<O>>,
@@ -2384,7 +2382,7 @@ where
         video_header: Option<VideoMediaInformationHeader<O>>,
         audio_header: Option<SoundMediaInformationHeader<O>>,
         handler_ref: Option<HandlerReference<O>>,
-        base_header: Option<BaseMediaInformationHeader<O>>,
+        base_header: Option<BaseMediaInformationHeader>,
         base_info: Option<BaseMediaInformation<O>>,
         timecode_info: Option<TimecodeMediaInformation<O>>,
         data_information: Option<DataInformation<O>>,

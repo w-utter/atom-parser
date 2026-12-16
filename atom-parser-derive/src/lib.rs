@@ -387,6 +387,7 @@ pub fn make_atom(input: TokenStream) -> TokenStream {
                 async_parse_generics
                     .params
                     .push(syn::parse_quote!(__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin));
+
                 async_parse_generics.params.push(syn::parse_quote!(__Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin));
                 async_parse_generics.params.push(syn::parse_quote!(__Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin));
 
@@ -714,6 +715,7 @@ fn format_struct_impl(
     });
 
     let generic_collection = None;
+    let zero_sized = fields.is_empty();
     match try_expand_into_versioned_fields(fields, version) {
         Ok(Ok(versioned)) => {
             let version_specific = versioned.versions.iter().map(|(v, fields)| {
@@ -791,7 +793,9 @@ fn format_struct_impl(
 
                 parse_generics.params.push(syn::parse_quote!(__Offset: ::#KRATE::reader::Offset = usize));
                 async_parse_generics.params.push(syn::parse_quote!(__Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin = usize));
-                storage_generics.params.push(syn::parse_quote!(__Offset = usize));
+                if !zero_sized {
+                    storage_generics.params.push(syn::parse_quote!(__Offset = usize));
+                }
                 let (parse_impl_generics, parse_ty_generics, parse_where_clause) = parse_generics.split_for_impl();
                 let (async_parse_impl_generics, async_parse_ty_generics, async_parse_where_clause) = async_parse_generics.split_for_impl();
 
@@ -800,7 +804,6 @@ fn format_struct_impl(
                         use super::*;
                         #(#attrs)*
                         pub struct #name #storage_generics {
-                            _offset: ::core::marker::PhantomData<__Offset>,
                             #(#fields,)*
                             #generic_storage
                         }
@@ -850,12 +853,15 @@ fn format_struct_impl(
             async_parse_generics.params.push(
                 syn::parse_quote!(__Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin = usize),
             );
-            storage_generics
-                .params
-                .push(syn::parse_quote!(__Offset = usize));
+            if !zero_sized {
+                storage_generics
+                    .params
+                    .push(syn::parse_quote!(__Offset = usize));
+            }
 
             let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
-            let (parse_impl_generics, parse_ty_generics, _) = parse_generics.split_for_impl();
+            let (parse_impl_generics, _, _) = parse_generics.split_for_impl();
+            let (_, storage_ty_generics, _) = storage_generics.split_for_impl();
 
             quote! {
                 pub mod #mod_name {
@@ -865,7 +871,7 @@ fn format_struct_impl(
 
                 #(#attrs)*
                 pub struct #name #storage_generics {
-                    pub version: #mod_name::#enum_name #parse_ty_generics,
+                    pub version: #mod_name::#enum_name #storage_ty_generics,
                 }
 
                 #[cfg(feature = "sync_parsing")]
@@ -879,7 +885,7 @@ fn format_struct_impl(
                 }
 
                 impl #impl_generics ::#KRATE::parse::Parsed for #name #ty_generics #where_clause {
-                    type Output<__Offset> = #name #parse_ty_generics ;
+                    type Output<__Offset> = #name #storage_ty_generics ;
                 }
 
                 #async_parse_impl
@@ -963,7 +969,7 @@ fn format_struct_impl(
                 error_detection.as_ref(),
             );
 
-            let parsed_output = format_parsed_ty(&name, &generics);
+            let parsed_output = format_parsed_ty(&name, &generics, !fields.is_empty());
 
             let mut storage_generics = generics.clone();
 
@@ -988,15 +994,17 @@ fn format_struct_impl(
                 }
             }
 
-            generics
-                .params
-                .push(syn::parse_quote!(__Offset: ::#KRATE::reader::Offset = usize));
-            async_generics.params.push(
-                syn::parse_quote!(__Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin = usize),
-            );
-            storage_generics
-                .params
-                .push(syn::parse_quote!(__Offset = usize));
+            if !fields.is_empty() {
+                generics
+                    .params
+                    .push(syn::parse_quote!(__Offset: ::#KRATE::reader::Offset = usize));
+                async_generics.params.push(
+                    syn::parse_quote!(__Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin = usize),
+                );
+                storage_generics
+                    .params
+                    .push(syn::parse_quote!(__Offset = usize));
+            }
 
             let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
             let (async_impl_generics, async_ty_generics, async_where_clause) =
@@ -1005,7 +1013,6 @@ fn format_struct_impl(
             quote! {
                 #(#attrs)*
                 pub struct #name #storage_generics {
-                    _offset: ::core::marker::PhantomData<__Offset>,
                     #(#atom_fields),*
                 }
 

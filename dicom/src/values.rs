@@ -354,7 +354,6 @@ impl<O: atom_parser::Offset> ItemSequence<O> {
     pub fn from_extent(extent: atom_parser::Extent<O, O>) -> Self {
         Self {
             bytes: atom_parser::Payload::from_extent(extent),
-            _offset: core::marker::PhantomData,
         }
     }
 }

@@ -522,7 +522,7 @@ impl AtomField {
             }
             AtomFieldKind::FullBox { name, .. } => {
                 quote! {
-                    pub atom_flags: #mod_name #name
+                    pub atom_flags: <#mod_name #name as ::#KRATE::parse::Parsed>::Output<__Offset>
                 }
             }
             AtomFieldKind::Flags {
@@ -532,7 +532,7 @@ impl AtomField {
                     .clone()
                     .unwrap_or(syn::Ident::new("flags", proc_macro2::Span::call_site()));
                 quote! {
-                    pub #field_name: #mod_name #name
+                    pub #field_name: <#mod_name #name as ::#KRATE::parse::Parsed>::Output<__Offset>
                 }
             }
             AtomFieldKind::Version { .. } => unreachable!(),
@@ -2317,7 +2317,6 @@ pub fn format_parse_impl(
                 #check_hash
                 Ok(#name {
                     #(#field_collection)*
-                    _offset: ::core::marker::PhantomData,
                     #generic_collection
                 })
             }
@@ -4075,7 +4074,6 @@ pub fn format_async_statemachine(
             return ::core::task::Poll::Ready(Ok(#struct_name {
                 #(#finished)*
                 #generic_collection
-                _offset: ::core::marker::PhantomData,
             }));
         }
     };
@@ -4215,11 +4213,17 @@ pub fn format_async_statemachine(
     }.into()
 }
 
-pub fn format_parsed_ty(name: &syn::Ident, generics: &syn::Generics) -> proc_macro2::TokenStream {
+pub fn format_parsed_ty(
+    name: &syn::Ident,
+    generics: &syn::Generics,
+    has_fields: bool,
+) -> proc_macro2::TokenStream {
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
     let mut output_generics = generics.clone();
-    output_generics.params.push(syn::parse_quote!(__Offset));
+    if has_fields {
+        output_generics.params.push(syn::parse_quote!(__Offset));
+    }
     let (_, output_generics, _) = output_generics.split_for_impl();
 
     quote::quote! {
