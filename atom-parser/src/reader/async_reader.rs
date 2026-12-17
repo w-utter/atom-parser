@@ -1,4 +1,4 @@
-use crate::{IoError, Offset, SwapOffsets};
+use crate::{IoError, Offset};
 use core::marker::PhantomPinned;
 use core::pin::Pin;
 use core::task::{Context, Poll};
@@ -366,7 +366,7 @@ pub trait AsyncReader<O: Offset>: PollReader<O> + Unpin + Sized {
     }
 }
 
-impl<O: Offset, R: PollReader<O> + SwapOffsets<O> + Unpin> AsyncReader<O> for R {}
+impl<O: Offset, R: PollReader<O> + Unpin> AsyncReader<O> for R {}
 
 #[pin_project]
 pub struct AsyncRead<'a, R> {
