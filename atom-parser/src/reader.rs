@@ -14,7 +14,7 @@ pub mod sync_reader;
 pub use sync_reader::Reader;
 #[cfg(feature = "provided_readers")]
 pub mod provided;
-#[cfg(all(feature = "provided_readers", feature = "alloc"))]
+#[cfg(all(feature = "provided_readers"))]
 pub use provided::InMemoryReader;
 
 pub trait Readable<O> {

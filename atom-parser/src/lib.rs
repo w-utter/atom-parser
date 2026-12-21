@@ -55,7 +55,6 @@ pub use reader::AsyncFileReader;
 pub use reader::FileReader;
 #[cfg(all(
     feature = "provided_readers",
-    feature = "alloc",
     any(feature = "sync_parsing", feature = "async_parsing")
 ))]
 pub use reader::InMemoryReader;

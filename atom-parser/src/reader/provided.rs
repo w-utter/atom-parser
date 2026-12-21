@@ -1,4 +1,3 @@
-#[cfg(feature = "alloc")]
 mod in_memory {
     #[cfg(any(feature = "async_parsing", feature = "sync_parsing"))]
     use crate::IoError;
@@ -8,11 +7,19 @@ mod in_memory {
     use crate::Reader;
     use crate::{Readable, SwapOffsets};
 
+    #[cfg(not(feature = "alloc"))]
+    pub enum Bytes<'a> {
+        Borrowed(&'a [u8]),
+    }
+
+    #[cfg(feature = "alloc")]
     pub enum Bytes<'a, A: alloc::alloc::Allocator = alloc::alloc::Global> {
         Borrowed(&'a [u8]),
+        #[cfg(feature = "alloc")]
         Owned(alloc::vec::Vec<u8, A>),
     }
 
+    #[cfg(feature = "alloc")]
     impl<'a, A: alloc::alloc::Allocator> Bytes<'a, A> {
         fn bytes(&self) -> &[u8] {
             match self {
@@ -22,8 +29,24 @@ mod in_memory {
         }
     }
 
+    #[cfg(not(feature = "alloc"))]
+    impl<'a> Bytes<'a> {
+        fn bytes(&self) -> &[u8] {
+            match self {
+                Self::Borrowed(b) => b,
+            }
+        }
+    }
+
+    #[cfg(feature = "alloc")]
     pub struct InMemoryReader<'a, A: alloc::alloc::Allocator = alloc::alloc::Global> {
         bytes: Bytes<'a, A>,
+        offset: usize,
+    }
+
+    #[cfg(not(feature = "alloc"))]
+    pub struct InMemoryReader<'a> {
+        bytes: Bytes<'a>,
         offset: usize,
     }
 
@@ -44,6 +67,7 @@ mod in_memory {
             }
         }
 
+        #[cfg(feature = "alloc")]
         pub fn from_buf<A: alloc::alloc::Allocator>(
             buf: alloc::vec::Vec<u8, A>,
         ) -> InMemoryReader<'static, A> {
@@ -342,8 +366,6 @@ mod in_memory {
         }
     }
 }
-
-#[cfg(feature = "alloc")]
 pub use in_memory::*;
 
 #[cfg(all(feature = "std", unix))]
