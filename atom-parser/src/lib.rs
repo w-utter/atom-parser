@@ -53,6 +53,10 @@ pub use reader::AsyncFileReader;
     feature = "sync_parsing"
 ))]
 pub use reader::FileReader;
+#[cfg(all(feature = "provided_readers", feature = "sync_parsing"))]
+pub use reader::FromBytes;
+#[cfg(all(feature = "provided_readers", feature = "async_parsing"))]
+pub use reader::FromBytesAsync;
 #[cfg(all(
     feature = "provided_readers",
     any(feature = "sync_parsing", feature = "async_parsing")

@@ -365,6 +365,41 @@ mod in_memory {
             core::task::Poll::Ready(Ok(()))
         }
     }
+
+    #[cfg(feature = "sync_parsing")]
+    pub trait FromBytes: crate::Parse<usize> {
+        fn from_bytes<P: crate::Options>(
+            bytes: &[u8],
+            opts: P,
+        ) -> Result<<Self as crate::Parsed>::Output<usize>, crate::ParseError> {
+            let mut r = InMemoryReader::from_bytes(bytes);
+            <Self as crate::Parse<usize>>::parse(&mut r, opts)
+        }
+    }
+
+    #[cfg(feature = "sync_parsing")]
+    impl<T: crate::Parse<usize>> FromBytes for T {}
+
+    #[cfg(feature = "async_parsing")]
+    #[allow(async_fn_in_trait)]
+    pub trait FromBytesAsync: crate::AsyncParse<usize>
+    where
+        <Self as crate::Parsed>::Output<usize>: Unpin,
+    {
+        async fn from_bytes_async<P: crate::Options + Unpin>(
+            bytes: &[u8],
+            opts: P,
+        ) -> Result<<Self as crate::Parsed>::Output<usize>, crate::ParseError> {
+            let mut r = InMemoryReader::from_bytes(bytes);
+            <Self as crate::AsyncParse<usize>>::parse_async(&mut r, opts).await
+        }
+    }
+
+    #[cfg(feature = "async_parsing")]
+    impl<T: crate::AsyncParse<usize>> FromBytesAsync for T where
+        <T as crate::Parsed>::Output<usize>: Unpin
+    {
+    }
 }
 pub use in_memory::*;
 
