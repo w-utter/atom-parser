@@ -17,9 +17,11 @@ pub use integer_parse::IntegerParse;
 pub mod array;
 #[cfg(feature = "sync_parsing")]
 pub use array::DynamicArrayIter;
-pub use array::{ArrayGuard, ArraySize, DynamicArray, NullTerminated, TryFromArraySize};
+pub use array::{
+    ArrayGuard, ArraySize, DynamicArray, NullTerminated, PredicatedArray, TryFromArraySize,
+};
 #[cfg(feature = "async_parsing")]
-pub use array::{ArrayParse, AsyncDynamicArrayIter, DynamicArrayParse};
+pub use array::{ArrayParse, AsyncDynamicArrayIter, AsyncPredicatedParse, DynamicArrayParse};
 
 #[cfg(feature = "async_parsing")]
 pub mod async_iter_state;

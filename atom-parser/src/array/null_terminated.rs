@@ -1,8 +1,8 @@
 #[cfg(feature = "async_parsing")]
-use crate::{AsyncParse, PollReader, TakeReader, impl_take_reader};
+use crate::{AsyncParse, AsyncPredicatedParse, PollReader, TakeReader};
 use crate::{Extent, Parsed};
 #[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
-use crate::{Offset, Options, ParseError};
+use crate::{Offset, Options, ParseError, PredicatedArray};
 #[cfg(feature = "sync_parsing")]
 use crate::{Parse, Reader};
 
@@ -44,45 +44,33 @@ where
         reader: &mut T,
         options: P,
     ) -> Result<<Self as Parsed>::Output<O>, ParseError> {
-        let offset = reader.offset();
-        let mut end;
-        loop {
-            end = reader.offset();
-            let item = I::parse(reader, &options)?;
-            if item == unsafe { core::mem::zeroed() } {
-                break;
-            }
-        }
+        let Extent { offset, len } =
+            PredicatedArray::<I, false, O>::parse_with_predicate(reader, options, |item| unsafe {
+                *item == core::mem::zeroed()
+            })?
+            .extent();
 
         Ok(NullTerminated {
             offset,
-            size: end - offset,
+            size: len,
             _pd: core::marker::PhantomData,
         })
     }
 }
 
 #[cfg(feature = "async_parsing")]
-pub enum AsyncNullTerminatedParse<
+pub struct AsyncNullTerminatedParse<
     P: Options + Unpin,
     O: Offset + Unpin,
     R: PollReader<O> + Unpin,
     I: AsyncParse<O>,
-> where
-    <I as Parsed>::Output<O>: Unpin,
-{
-    Iterating {
-        offset: O,
-        end: O,
-        fut: <I as AsyncParse<O>>::Fut<P, R>,
-    },
-    Done(R, P),
-    Empty,
-}
+>(AsyncPredicatedParse<P, O, R, I, fn(&<I as Parsed>::Output<O>) -> bool, false>)
+where
+    <I as Parsed>::Output<O>: Unpin;
 
 #[cfg(feature = "async_parsing")]
-impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin, I: AsyncParse<O>> Future
-    for AsyncNullTerminatedParse<P, O, R, I>
+impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin, I: AsyncParse<O> + Unpin>
+    Future for AsyncNullTerminatedParse<P, O, R, I>
 where
     <I as Parsed>::Output<O>: PartialEq + Unpin,
 {
@@ -91,53 +79,14 @@ where
         mut self: core::pin::Pin<&mut Self>,
         cx: &mut core::task::Context<'_>,
     ) -> core::task::Poll<Self::Output> {
-        use core::pin::Pin;
-        use core::task::Poll;
+        let Extent { offset, len } =
+            core::task::ready!(core::pin::Pin::new(&mut self.0).poll(cx))?.extent();
 
-        loop {
-            let this = core::mem::replace(&mut *self, Self::Empty);
-            match this {
-                Self::Iterating {
-                    offset,
-                    mut end,
-                    mut fut,
-                } => match Pin::new(&mut fut).poll(cx) {
-                    Poll::Pending => {
-                        *self = Self::Iterating { offset, end, fut };
-                        return Poll::Pending;
-                    }
-                    Poll::Ready(i) => {
-                        let (reader, opts) = fut.take_reader();
-                        let item = match i {
-                            Ok(i) => i,
-                            Err(e) => {
-                                *self = Self::Done(reader, opts);
-                                return Poll::Ready(Err(e));
-                            }
-                        };
-
-                        if item == unsafe { core::mem::zeroed() } {
-                            *self = Self::Done(reader, opts);
-                            return Poll::Ready(Ok(NullTerminated {
-                                offset,
-                                size: end - offset,
-                                _pd: core::marker::PhantomData,
-                            }));
-                        }
-
-                        end = reader.offset();
-
-                        *self = Self::Iterating {
-                            offset,
-                            end,
-                            fut: I::create_fut(reader, opts),
-                        };
-                    }
-                },
-                Self::Done(..) => panic!("poll after future complete"),
-                Self::Empty => unreachable!(),
-            }
-        }
+        core::task::Poll::Ready(Ok(NullTerminated {
+            offset,
+            size: len,
+            _pd: core::marker::PhantomData,
+        }))
     }
 }
 
@@ -147,13 +96,11 @@ impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin, I: AsyncPa
 where
     <I as Parsed>::Output<O>: Unpin,
 {
-    impl_take_reader! {}
+    fn take_reader(self) -> (R, P) {
+        self.0.take_reader()
+    }
     fn borrow_reader(&mut self) -> (&mut R, &P) {
-        match self {
-            Self::Iterating { fut, .. } => fut.borrow_reader(),
-            Self::Done(reader, opts) => (reader, opts),
-            Self::Empty => unreachable!(),
-        }
+        self.0.borrow_reader()
     }
 }
 
@@ -167,12 +114,10 @@ where
         reader: R,
         options: P,
     ) -> Self::Fut<P, R> {
-        let offset = reader.offset();
-        let end = reader.offset();
-        AsyncNullTerminatedParse::Iterating {
-            offset,
-            end,
-            fut: I::create_fut(reader, options),
-        }
+        AsyncNullTerminatedParse(PredicatedArray::create_fut_from_predicate(
+            reader,
+            options,
+            |item| unsafe { *item == core::mem::zeroed() },
+        ))
     }
 }

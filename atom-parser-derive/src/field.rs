@@ -114,6 +114,7 @@ fn is_struct_attr(path: &syn::Path) -> bool {
         || path.is_ident("pascal_string")
         || path.is_ident("null_terminated_string")
         || path.is_ident("null_terminated_array")
+        || path.is_ident("predicated_array")
         || path.is_ident("trailing_array")
         || path.is_ident("payload")
         || path.is_ident("payload_length")
@@ -1612,6 +1613,17 @@ pub enum StructFieldAttr {
     // #[null_terminated_array]
     // null_terminated: u32
     NullTerminatedArray,
+    // delcaration of a predicated array
+    // items will be added until the predicate_fn is true,
+    // in which case either the element with which matches the predicate fn will be added if
+    // include_predicate is true, otherwise it will not
+    //
+    // #[predicated_array(until = predicate_fn, include_predicate = false)]
+    // items: u32
+    PredicatedArray {
+        predicate_fn: syn::Expr,
+        include_predicate: syn::LitBool,
+    },
     // declaration of the length of the trailing payload
     // at the moment it only supports non-inclusive length
     // e.g, if a headers length includes itself,
@@ -1738,6 +1750,16 @@ impl StructFieldAttr {
             Self::TrailingArray { len }
         } else if path.is_ident("null_terminated_array") {
             Self::NullTerminatedArray
+        } else if path.is_ident("predicated_array") {
+            let PredicatedArrayInfo {
+                predicate_fn,
+                include_predicate,
+            } = attr.parse_args_with(PredicatedArrayInfo::parse_from_syn)?;
+
+            Self::PredicatedArray {
+                predicate_fn,
+                include_predicate,
+            }
         } else if path.is_ident("padded") {
             let (len, skip_seek) = SpecifiedLen::parse_from_attr(attr)?;
             assert!(!skip_seek, "skip seek is not supported for padded");
@@ -1839,6 +1861,15 @@ impl StructFieldAttr {
                         #format_reader
                         #format_options
                         <::#KRATE::array::DynamicArray::<__Offset, #length_ty, #ty, #zero_relative> as ::#KRATE::parse::Parse<__Offset>>::parse(reader, &opts)?
+                    };
+                }
+            }
+            Self::PredicatedArray { predicate_fn, include_predicate } => {
+                quote! {
+                    let #name = {
+                        #format_reader
+                        #format_options
+                        ::#KRATE::array::PredicatedArray::<#ty, #include_predicate, __Offset>::parse_with_predicate(reader, &opts, #predicate_fn)?
                     };
                 }
             }
@@ -2055,6 +2086,7 @@ impl StructFieldAttr {
             | Self::PascalString { .. }
             | Self::ReuseCondition
             | Self::NullTerminatedArray
+            | Self::PredicatedArray { .. }
             | Self::NullTerminatedString => quote! {
                 #name,
             }
@@ -2096,6 +2128,13 @@ impl StructFieldAttr {
             Self::NullTerminatedArray => {
                 quote! {
                     pub #name: ::#KRATE::array::NullTerminated<__Offset, #ty>
+                }
+            }
+            Self::PredicatedArray {
+                include_predicate, ..
+            } => {
+                quote! {
+                    pub #name: ::#KRATE::array::PredicatedArray<#ty, #include_predicate, __Offset>
                 }
             }
             Self::TrailingArray { len } => {
@@ -2194,6 +2233,14 @@ impl StructFieldAttr {
                     }
                 }
             }
+            Self::PredicatedArray { .. } => {
+                quote! {
+                    pub fn #name<__Options, __Reader: ::#KRATE::reader::Reader<__Offset> + ::#KRATE::reader::SwapOffsets<__Offset>>(&self, reader: __Reader, opts: __Options) -> ::#KRATE::trailing::TrailingIterator<#options_ty, __Offset, __Reader, #ty> {
+                        #format_options
+                        ::#KRATE::trailing::TrailingIterator::from_predicated(&self.#name, reader, opts)
+                    }
+                }
+            }
             Self::NullTerminatedArray => {
                 quote! {
                     pub fn #name<__Options, __Reader: ::#KRATE::reader::Reader<__Offset> + ::#KRATE::reader::SwapOffsets<__Offset>>(&self, reader: __Reader, opts: __Options) -> ::#KRATE::trailing::TrailingIterator<#options_ty, __Offset, __Reader, #ty> {
@@ -2250,6 +2297,15 @@ impl StructFieldAttr {
                     pub fn #async_name<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::SwapOffsets<__Offset> + ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin>(&self, reader: __Reader, opts: __Options) -> ::core::result::Result<::#KRATE::trailing::AsyncTrailingIterator<#options_ty, __Offset, __Reader, #ty>, ::#KRATE::error::ParseError> {
                         #format_options
                         ::#KRATE::trailing::AsyncTrailingIterator::from_trailing(&self.#name, reader, opts)
+                    }
+                }
+            }
+            Self::PredicatedArray { .. } => {
+                let async_name = quote::format_ident!("{name}_async");
+                quote! {
+                    pub fn #async_name<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::SwapOffsets<__Offset> + ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin>(&self, reader: __Reader, opts: __Options) -> ::#KRATE::trailing::AsyncTrailingIterator<#options_ty, __Offset, __Reader, #ty> {
+                        #format_options
+                        ::#KRATE::trailing::AsyncTrailingIterator::from_predicated(&self.#name, reader, opts)
                     }
                 }
             }
@@ -2603,6 +2659,30 @@ fn reader_from_lengths(
     }
 }
 
+pub struct PredicatedArrayInfo {
+    predicate_fn: syn::Expr,
+    include_predicate: syn::LitBool,
+}
+
+impl PredicatedArrayInfo {
+    fn parse_from_syn(input: syn::parse::ParseStream) -> syn::Result<Self> {
+        let until: syn::Ident = input.parse()?;
+        assert_eq!(until, "until");
+        let _: syn::Token![=] = input.parse()?;
+        let predicate_fn = input.parse()?;
+        let _: syn::Token![,] = input.parse()?;
+        let include_predicate: syn::Ident = input.parse()?;
+        assert_eq!(include_predicate, "include_predicate");
+        let _: syn::Token![=] = input.parse()?;
+        let include_predicate = input.parse()?;
+
+        Ok(Self {
+            predicate_fn,
+            include_predicate,
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum SpecifiedLen {
     FromPredicate(LenFromPredicate),
@@ -2700,6 +2780,7 @@ pub enum FieldKind<'a> {
     PayloadLength,
     Payload(Option<&'a SpecifiedLen>),
     Trailing(Option<&'a SpecifiedLen>),
+    PredicatedArray(&'a syn::Expr, &'a syn::LitBool),
     Padded(Option<&'a SpecifiedLen>),
     Reserved,
     Expected(&'a syn::Expr),
@@ -2762,6 +2843,9 @@ impl FieldKind<'_> {
                 } else {
                     quote!(::#KRATE::trailing::Trailing::create_fut(#reader_transition, #options_transition))
                 }
+            }
+            Self::PredicatedArray(predicate_fn, _) => {
+                quote!(::#KRATE::array::PredicatedArray::create_fut_from_predicate(#reader_transition, #options_transition, #predicate_fn))
             }
             Self::Payload(len) => {
                 if let Some(specified_len) = len {
@@ -3104,6 +3188,11 @@ pub fn prepare_fields_for_statemachine<'a>(
                             quote!(::#KRATE::array::NullTerminated<__Offset, #ty>),
                             FieldKind::Regular,
                         )
+                    }
+                    StructFieldAttr::PredicatedArray { predicate_fn, include_predicate } => {
+                        let ty = &field.ty;
+                        let name = field.ident.clone().unwrap();
+                        (name, quote!(::#KRATE::array::PredicatedArray<#ty, #include_predicate, __Offset>), FieldKind::PredicatedArray(predicate_fn, include_predicate))
                     }
                     StructFieldAttr::TrailingArray { len } => {
                         let ty = &field.ty;
@@ -3542,6 +3631,16 @@ pub fn format_statemachine_fields(
                                 quote!(#name: ::#KRATE::payload::PayloadParse<#options_ty, __Offset, #reader_ty>)
                             }
                         })
+                    }
+                    FieldKind::PredicatedArray(_, include_predicate) => {
+                        let AtomFieldKind::Struct(field, _) = &fields[idx].kind else {
+                            unreachable!();
+                        };
+                        let ty = &field.ty;
+                        ErrorDetection::format_with_reader_ty(
+                            reader_hash_ty,
+                            |reader_ty| quote!(#name: ::#KRATE::array::AsyncPredicatedParse<#options_ty, __Offset, #reader_ty, #ty, fn(&<#ty as ::#KRATE::parse::Parsed>::Output<__Offset>) -> bool, #include_predicate>),
+                        )
                     }
                     FieldKind::Trailing(len) => {
                         let AtomFieldKind::Struct(field, _) = &fields[idx].kind else {

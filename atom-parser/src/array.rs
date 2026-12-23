@@ -12,3 +12,8 @@ pub use dynamic::{AsyncDynamicArrayIter, DynamicArrayParse};
 
 pub mod null_terminated;
 pub use null_terminated::NullTerminated;
+
+pub mod predicated;
+#[cfg(feature = "async_parsing")]
+pub use predicated::AsyncPredicatedParse;
+pub use predicated::PredicatedArray;
