@@ -1234,7 +1234,7 @@ impl AtomField {
                     #(#attrs)*
                     pub enum #children_name<__Offset = usize> {
                         #(#tagged_variants)*
-                        Unsupported(::#KRATE::children::UnknownChild<__Offset, #tag_ty>),
+                        Unsupported(::#KRATE::children::UnknownChild<__Offset, <#tag_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>),
                     }
 
                     impl ::#KRATE::parse::Parsed for #children_name {

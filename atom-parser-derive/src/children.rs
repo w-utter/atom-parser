@@ -260,7 +260,7 @@ impl ChildList {
             }
         } else {
             quote! {
-                <#ty as ::#KRATE::tag::Tag<#tag_type>>::TAG
+                <#ty as ::#KRATE::tag::Tag<<#tag_type as ::#KRATE::parse::Parsed>::Output<__Offset>>>::TAG
             }
         };
         (ty, tag)

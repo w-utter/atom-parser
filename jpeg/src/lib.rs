@@ -1,6 +1,6 @@
 use atom_parser::make_atom;
 mod marker;
-pub use marker::Marker;
+pub use marker::{JpegMarker, Marker};
 
 make_atom! {
     struct WithLength<T> {
@@ -265,8 +265,9 @@ fn take_scan_data_until_marker(bytes: &[u8; 2]) -> bool {
 make_atom! {
     #[derive(Debug)]
     struct Segment {
+        // note: the output of this type is jpeg::marker
         #[tag]
-        m: Marker,
+        m: JpegMarker,
         #[tagged(skip_seek)]
         kind: enum SegmentKind {
             #[tag_pattern(Marker::Sof(_))]

@@ -1,138 +1,36 @@
-#[cfg(feature = "async_parsing")]
-use atom_parser::{AsyncParse, PollReader, TakeReader};
+use atom_parser::{Offset, ParseError, Parsed, Readable, TryMap, TryMapOnce};
+
 #[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
-use atom_parser::{Offset, Options};
-#[cfg(feature = "sync_parsing")]
-use atom_parser::{Parse, Reader};
-use atom_parser::{ParseError, Parsed};
-
-// a jpeg marker allows for leading fill/padded bytes (0x00/0xff)
-// so it needs a custom impl
-
-impl Parsed for Marker {
-    type Output<O> = Marker;
+fn take_marker_padding([byte]: &[u8; 1]) -> bool {
+    !matches!(byte, 0xff | 0x00)
 }
 
-#[cfg(feature = "sync_parsing")]
-impl<O: Offset> Parse<O> for Marker {
-    fn parse<R: Reader<O>, P: Options>(reader: &mut R, options: P) -> Result<Self, ParseError> {
-        let [pad, mut marker] = <[u8; 2] as Parse<O>>::parse(reader, &options)?;
-        if pad != 0xff {
-            return Err(ParseError::UnexpectedValue);
-        }
-        while matches!(marker, 0x00 | 0xff) {
-            marker = <u8 as Parse<O>>::parse(reader, &options)?;
-        }
-        Marker::from_bits(marker)
+atom_parser::make_atom! {
+    struct MarkerPadding {
+        #[payload(until = take_marker_padding, advance_after_predicate = false, window_size = 1)]
+        padding: Vec<u8>,
+    }
+
+    struct MarkerData {
+        padding: MarkerPadding,
+        marker: u8,
     }
 }
 
-#[cfg(feature = "async_parsing")]
-pub enum AsyncMarkerParse<R: PollReader<O> + Unpin, P: Options + Unpin, O: Offset + Unpin> {
-    Fast(<[u8; 2] as AsyncParse<O>>::Fut<P, R>),
-    Padded(<u8 as AsyncParse<O>>::Fut<P, R>),
-    Done(R, P),
-    Empty,
-}
+pub struct MarkerMap;
 
-#[cfg(feature = "async_parsing")]
-impl<R: PollReader<O> + Unpin, P: Options + Unpin, O: Offset + Unpin> Future
-    for AsyncMarkerParse<R, P, O>
-{
-    type Output = Result<Marker, ParseError>;
-    fn poll(
-        mut self: core::pin::Pin<&mut Self>,
-        cx: &mut core::task::Context<'_>,
-    ) -> core::task::Poll<Self::Output> {
-        use core::pin::Pin;
-        use core::task::Poll;
-        loop {
-            let this = core::mem::replace(&mut *self, Self::Empty);
-            match this {
-                Self::Fast(mut f) => match Pin::new(&mut f).poll(cx) {
-                    Poll::Pending => {
-                        *self = Self::Fast(f);
-                        return Poll::Pending;
-                    }
-                    Poll::Ready(buf) => {
-                        let (reader, opts) = f.take_reader();
-                        let [pad, marker] = match buf {
-                            Ok(b) => b,
-                            Err(e) => {
-                                *self = Self::Done(reader, opts);
-                                return Poll::Ready(Err(e));
-                            }
-                        };
-                        if pad != 0xff {
-                            return Poll::Ready(Err(ParseError::UnexpectedValue));
-                        }
-                        if !matches!(marker, 0xff | 0x00) {
-                            *self = Self::Done(reader, opts);
-                            return Poll::Ready(Marker::from_bits(marker));
-                        }
-                        *self = Self::Padded(<u8 as AsyncParse<O>>::create_fut(reader, opts));
-                    }
-                },
-                Self::Padded(mut f) => match Pin::new(&mut f).poll(cx) {
-                    Poll::Pending => {
-                        *self = Self::Padded(f);
-                        return Poll::Pending;
-                    }
-                    Poll::Ready(r) => {
-                        let (reader, opts) = f.take_reader();
-                        let marker = match r {
-                            Ok(b) => b,
-                            Err(e) => {
-                                *self = Self::Done(reader, opts);
-                                return Poll::Ready(Err(e));
-                            }
-                        };
-                        if !matches!(marker, 0x00 | 0xff) {
-                            *self = Self::Done(reader, opts);
-                            return Poll::Ready(Marker::from_bits(marker));
-                        }
-                        *self = Self::Padded(<u8 as AsyncParse<O>>::create_fut(reader, opts));
-                    }
-                },
-                Self::Done(..) => panic!("future polled after completion"),
-                Self::Empty => unreachable!(),
-            }
-        }
+impl TryMapOnce for MarkerMap {
+    type Input = MarkerData;
+    type Output = Marker;
+    fn try_map<O: Offset, R: Readable<O>>(
+        data: <MarkerData as Parsed>::Output<O>,
+        _: &R,
+    ) -> Result<Marker, ParseError> {
+        Marker::from_bits(data.marker)
     }
 }
 
-#[cfg(feature = "async_parsing")]
-impl<R: PollReader<O> + Unpin, P: Options + Unpin, O: Offset + Unpin> TakeReader<P, R>
-    for AsyncMarkerParse<R, P, O>
-{
-    fn take_reader(self) -> (R, P) {
-        match self {
-            Self::Done(reader, opts) => (reader, opts),
-            _ => panic!(),
-        }
-    }
-
-    fn borrow_reader(&mut self) -> (&mut R, &P) {
-        match self {
-            Self::Fast(f) => f.borrow_reader(),
-            Self::Padded(f) => f.borrow_reader(),
-            Self::Done(reader, opts) => (reader, opts),
-            Self::Empty => unreachable!(),
-        }
-    }
-}
-
-#[cfg(feature = "async_parsing")]
-impl<O: Offset + Unpin> AsyncParse<O> for Marker {
-    type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = AsyncMarkerParse<R, P, O>;
-
-    fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(
-        reader: R,
-        opts: P,
-    ) -> Self::Fut<P, R> {
-        AsyncMarkerParse::Fast(<[u8; 2] as AsyncParse<O>>::create_fut(reader, opts))
-    }
-}
+pub type JpegMarker = TryMap<MarkerMap>;
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum Sof {

@@ -130,6 +130,9 @@ pub use varint::{Varint, ZigZag};
 
 pub mod zst;
 
+pub mod map;
+pub use map::{Map, MapOnce, TryMap, TryMapOnce};
+
 #[cfg(feature = "derive")]
 pub use atom_parser_derive::make_atom;
 #[cfg(feature = "async_parsing")]
