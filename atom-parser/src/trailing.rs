@@ -242,14 +242,14 @@ impl<P, O: Offset, R: SwapOffsets<O> + Reader<O>, T> TrailingIterator<P, O, R, T
             .try_into()
             .map_err(|_| ParseError::IntegerConversion(TryFromIntError))?;
 
-        let max_offset = offset.add(size);
-
-        let reader = BacktrackReader::new(TrailingReader::new(reader, max_offset), *offset);
-        Ok(Self {
+        Ok(Self::from_extent(
+            Extent {
+                offset: *offset,
+                len: size,
+            },
             reader,
             opts,
-            _pd: core::marker::PhantomData,
-        })
+        ))
     }
 
     pub fn from_null_terminated(
@@ -257,14 +257,7 @@ impl<P, O: Offset, R: SwapOffsets<O> + Reader<O>, T> TrailingIterator<P, O, R, T
         reader: R,
         opts: P,
     ) -> Self {
-        let Extent { offset, len } = null_terminated.extent();
-        let max_offset = offset + len;
-        let reader = BacktrackReader::new(TrailingReader::new(reader, max_offset), offset);
-        Self {
-            reader,
-            opts,
-            _pd: core::marker::PhantomData,
-        }
+        Self::from_extent(null_terminated.extent(), reader, opts)
     }
 
     pub fn from_predicated<const INCLUDE_PREDICATE: bool>(
@@ -272,7 +265,11 @@ impl<P, O: Offset, R: SwapOffsets<O> + Reader<O>, T> TrailingIterator<P, O, R, T
         reader: R,
         opts: P,
     ) -> Self {
-        let Extent { offset, len } = predicated.extent();
+        Self::from_extent(predicated.extent(), reader, opts)
+    }
+
+    fn from_extent(extent: crate::Extent<O, O>, reader: R, opts: P) -> Self {
+        let Extent { offset, len } = extent;
         let max_offset = offset + len;
         let reader = BacktrackReader::new(TrailingReader::new(reader, max_offset), offset);
         Self {
@@ -339,28 +336,22 @@ where
             .try_into()
             .map_err(|_| ParseError::IntegerConversion(TryFromIntError))?;
 
-        let max_offset = offset.add(size);
-        let reader = BacktrackReader::new(TrailingReader::new(reader, max_offset), *offset);
-
-        let state = if Readable::remaining_size(&reader) > O::ZERO {
-            AsyncIterState::Iterating(T::create_fut(reader, opts))
-        } else {
-            AsyncIterState::Done(reader, opts)
-        };
-        Ok(Self { state })
+        Ok(Self::from_extent(
+            Extent {
+                offset: *offset,
+                len: size,
+            },
+            reader,
+            opts,
+        ))
     }
 
-    pub fn from_null_terminated(trailing: &NullTerminated<O, T>, reader: R, opts: P) -> Self {
-        let Extent { offset, len } = trailing.extent();
-        let max_offset = offset + len;
-        let reader = BacktrackReader::new(TrailingReader::new(reader, max_offset), offset);
-
-        let state = if Readable::remaining_size(&reader) > O::ZERO {
-            AsyncIterState::Iterating(T::create_fut(reader, opts))
-        } else {
-            AsyncIterState::Done(reader, opts)
-        };
-        Self { state }
+    pub fn from_null_terminated(
+        null_terminated: &NullTerminated<O, T>,
+        reader: R,
+        opts: P,
+    ) -> Self {
+        Self::from_extent(null_terminated.extent(), reader, opts)
     }
 
     pub fn from_predicated<const INCLUDE_PREDICATE: bool>(
@@ -368,7 +359,11 @@ where
         reader: R,
         opts: P,
     ) -> Self {
-        let Extent { offset, len } = predicated.extent();
+        Self::from_extent(predicated.extent(), reader, opts)
+    }
+
+    fn from_extent(extent: crate::Extent<O, O>, reader: R, opts: P) -> Self {
+        let Extent { offset, len } = extent;
         let max_offset = offset + len;
         let reader = BacktrackReader::new(TrailingReader::new(reader, max_offset), offset);
 
