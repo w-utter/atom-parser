@@ -1,3 +1,7 @@
+// proc macro generates features that arent used in the
+// core crate (e.g store_unused_flags, error_detection, etc)
+#![allow(unexpected_cfgs)]
+
 use atom_parser::make_atom;
 
 make_atom! {
