@@ -1,4 +1,4 @@
-use crate::Parsed;
+use crate::{ArrayBounds, Parsed};
 #[cfg(feature = "async_parsing")]
 use crate::{AsyncIterState, AsyncIterator, AsyncParse, PollReader, TakeReader, impl_take_reader};
 #[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
@@ -52,24 +52,39 @@ impl_array_size! {
     u8, u16, u32, u64,
 }
 
-pub struct DynamicArray<O, S: Parsed, I, const ZERO_RELATIVE: bool> {
+pub struct DynamicArray<
+    O,
+    S: Parsed,
+    I,
+    const ZERO_RELATIVE: bool,
+    B: ArrayBounds<<S as Parsed>::Output<O>> = (),
+> {
     size: <S as Parsed>::Output<O>,
     offset: O,
-    _pd: core::marker::PhantomData<I>,
+    _pd: core::marker::PhantomData<(I, B)>,
 }
 
-impl<O, S: Parsed, I, const ZERO_RELATIVE: bool> DynamicArray<O, S, I, ZERO_RELATIVE> {
+impl<O, S: Parsed, I, const ZERO_RELATIVE: bool, B: ArrayBounds<<S as Parsed>::Output<O>>>
+    DynamicArray<O, S, I, ZERO_RELATIVE, B>
+{
     pub fn len(&self) -> &<S as Parsed>::Output<O> {
         &self.size
     }
 }
 
-impl<U, S: Parsed, I, const ZERO_RELATIVE: bool> Parsed for DynamicArray<U, S, I, ZERO_RELATIVE> {
-    type Output<O> = DynamicArray<U, S, I, ZERO_RELATIVE>;
+impl<U, S: Parsed, I, const ZERO_RELATIVE: bool, B: ArrayBounds<<S as Parsed>::Output<U>>> Parsed
+    for DynamicArray<U, S, I, ZERO_RELATIVE, B>
+{
+    type Output<O> = DynamicArray<U, S, I, ZERO_RELATIVE, B>;
 }
 
-impl<O: core::fmt::Debug, S: Parsed, I, const ZERO_RELATIVE: bool> core::fmt::Debug
-    for DynamicArray<O, S, I, ZERO_RELATIVE>
+impl<
+    O: core::fmt::Debug,
+    S: Parsed,
+    I,
+    const ZERO_RELATIVE: bool,
+    B: ArrayBounds<<S as Parsed>::Output<O>>,
+> core::fmt::Debug for DynamicArray<O, S, I, ZERO_RELATIVE, B>
 where
     <S as Parsed>::Output<O>: core::fmt::Debug,
 {
@@ -97,8 +112,8 @@ impl<P, O: Offset, R: SwapOffsets<O>, S: SizedArray, I, const ZERO_RELATIVE: boo
 where
     <S as Parsed>::Output<O>: Copy,
 {
-    pub fn from_dynamic_array(
-        arr: &DynamicArray<O, S, I, ZERO_RELATIVE>,
+    pub fn from_dynamic_array<B: ArrayBounds<<S as Parsed>::Output<O>>>(
+        arr: &DynamicArray<O, S, I, ZERO_RELATIVE, B>,
         reader: R,
         opts: P,
     ) -> Self {
@@ -216,8 +231,8 @@ where
     <I as Parsed>::Output<O>: Unpin,
     <S as Parsed>::Output<O>: Copy,
 {
-    pub fn from_dynamic_array(
-        arr: &DynamicArray<O, S, I, ZERO_RELATIVE>,
+    pub fn from_dynamic_array<B: ArrayBounds<<S as Parsed>::Output<O>>>(
+        arr: &DynamicArray<O, S, I, ZERO_RELATIVE, B>,
         reader: R,
         opts: P,
     ) -> Self {
@@ -335,14 +350,28 @@ where
 }
 
 #[cfg(feature = "sync_parsing")]
-impl<O: Offset, I: Parse<O>, S: SizedArray + Parse<O>, const ZERO_RELATIVE: bool> Parse<O>
-    for DynamicArray<O, S, I, ZERO_RELATIVE>
+impl<
+    O: Offset,
+    I: Parse<O>,
+    S: SizedArray + Parse<O>,
+    const ZERO_RELATIVE: bool,
+    B: ArrayBounds<<S as Parsed>::Output<O>>,
+> Parse<O> for DynamicArray<O, S, I, ZERO_RELATIVE, B>
+where
+    <S as Parsed>::Output<O>: PartialOrd,
 {
     fn parse<T: Reader<O>, P: Options>(
         reader: &mut T,
         options: P,
     ) -> Result<<Self as Parsed>::Output<O>, ParseError> {
         let size = S::parse(reader, &options)?;
+
+        match (B::MIN, B::MAX) {
+            (Some(min), _) if size < min => return Err(ParseError::ArraySizeTooSmall),
+            (_, Some(max)) if size > max => return Err(ParseError::ArraySizeTooLarge),
+            _ => (),
+        }
+
         let offset = reader.offset();
         let mut current = <<S as SizedArray>::Size>::ZERO;
         let mut exhausted = false;
@@ -371,11 +400,15 @@ pub enum DynamicArrayParse<
     S: SizedArray + AsyncParse<O>,
     I: AsyncParse<O>,
     const ZERO_RELATIVE: bool,
+    B,
 > where
     <S as Parsed>::Output<O>: Unpin,
     <I as Parsed>::Output<O>: Unpin,
 {
-    Waiting(<S as AsyncParse<O>>::Fut<P, R>),
+    Waiting(
+        <S as AsyncParse<O>>::Fut<P, R>,
+        core::marker::PhantomData<B>,
+    ),
     Iterating {
         offset: O,
         exhausted: bool,
@@ -395,13 +428,14 @@ impl<
     S: SizedArray + AsyncParse<O> + Unpin,
     I: AsyncParse<O> + Unpin,
     const ZERO_RELATIVE: bool,
-> Future for DynamicArrayParse<P, O, R, S, I, ZERO_RELATIVE>
+    B: ArrayBounds<<S as Parsed>::Output<O>> + Unpin,
+> Future for DynamicArrayParse<P, O, R, S, I, ZERO_RELATIVE, B>
 where
     <S as SizedArray>::Size: Unpin,
-    <S as Parsed>::Output<O>: Unpin,
+    <S as Parsed>::Output<O>: PartialOrd + Unpin,
     <I as Parsed>::Output<O>: Unpin,
 {
-    type Output = Result<DynamicArray<O, S, I, ZERO_RELATIVE>, ParseError>;
+    type Output = Result<DynamicArray<O, S, I, ZERO_RELATIVE, B>, ParseError>;
     fn poll(
         mut self: core::pin::Pin<&mut Self>,
         cx: &mut core::task::Context<'_>,
@@ -411,9 +445,9 @@ where
         loop {
             let this = core::mem::replace(&mut *self, Self::Empty);
             match this {
-                Self::Waiting(mut fut) => match Pin::new(&mut fut).poll(cx) {
+                Self::Waiting(mut fut, _) => match Pin::new(&mut fut).poll(cx) {
                     Poll::Pending => {
-                        *self = Self::Waiting(fut);
+                        *self = Self::Waiting(fut, core::marker::PhantomData);
                         return Poll::Pending;
                     }
                     Poll::Ready(s) => {
@@ -427,6 +461,16 @@ where
                                 return Poll::Ready(Err(e));
                             }
                         };
+                        match (B::MIN, B::MAX) {
+                            (Some(min), _) if len < min => {
+                                return Poll::Ready(Err(ParseError::ArraySizeTooSmall));
+                            }
+                            (_, Some(max)) if len > max => {
+                                return Poll::Ready(Err(ParseError::ArraySizeTooLarge));
+                            }
+                            _ => (),
+                        }
+
                         let mut idx = <<S as SizedArray>::Size>::ZERO;
                         let mut exhausted = false;
 
@@ -513,7 +557,8 @@ impl<
     S: SizedArray + AsyncParse<O>,
     I: AsyncParse<O>,
     const ZERO_RELATIVE: bool,
-> TakeReader<P, R> for DynamicArrayParse<P, O, R, S, I, ZERO_RELATIVE>
+    B,
+> TakeReader<P, R> for DynamicArrayParse<P, O, R, S, I, ZERO_RELATIVE, B>
 where
     <S as Parsed>::Output<O>: Unpin,
     <I as Parsed>::Output<O>: Unpin,
@@ -521,7 +566,7 @@ where
     impl_take_reader! {}
     fn borrow_reader(&mut self) -> (&mut R, &P) {
         match self {
-            Self::Waiting(f) => f.borrow_reader(),
+            Self::Waiting(f, _) => f.borrow_reader(),
             Self::Iterating { fut, .. } => fut.borrow_reader(),
             Self::Done(r, opts) => (r, opts),
             Self::Empty => unreachable!(),
@@ -535,18 +580,19 @@ impl<
     S: SizedArray + AsyncParse<O> + Unpin,
     I: AsyncParse<O> + Unpin,
     const ZERO_RELATIVE: bool,
-> AsyncParse<O> for DynamicArray<O, S, I, ZERO_RELATIVE>
+    B: ArrayBounds<<S as Parsed>::Output<O>> + Unpin,
+> AsyncParse<O> for DynamicArray<O, S, I, ZERO_RELATIVE, B>
 where
     <I as Parsed>::Output<O>: Unpin,
     <S as SizedArray>::Size: Unpin,
-    <S as Parsed>::Output<O>: Unpin,
+    <S as Parsed>::Output<O>: PartialOrd + Unpin,
 {
     type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> =
-        DynamicArrayParse<P, O, R, S, I, ZERO_RELATIVE>;
+        DynamicArrayParse<P, O, R, S, I, ZERO_RELATIVE, B>;
     fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(
         reader: R,
         options: P,
     ) -> Self::Fut<P, R> {
-        DynamicArrayParse::Waiting(S::create_fut(reader, options))
+        DynamicArrayParse::Waiting(S::create_fut(reader, options), core::marker::PhantomData)
     }
 }

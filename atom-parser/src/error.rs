@@ -49,4 +49,8 @@ pub enum ParseError {
     ErrorDetectionMismatch,
     #[error("integer which was supposed to be non-zero, was zero")]
     NonNonZeroInteger,
+    #[error("array size smaller than expected")]
+    ArraySizeTooSmall,
+    #[error("array size larger than expected")]
+    ArraySizeTooLarge,
 }

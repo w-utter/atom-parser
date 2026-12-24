@@ -88,6 +88,89 @@ pub enum AtomFieldKind {
     Struct(syn::Field, StructFieldAttr),
 }
 
+#[derive(Clone, Default, Debug)]
+pub struct ArrayBounds {
+    min: Option<syn::LitInt>,
+    max: Option<syn::LitInt>,
+}
+
+impl ArrayBounds {
+    fn as_type(
+        &self,
+        struct_name: &syn::Ident,
+        field_name: &syn::Ident,
+        mod_name: Option<&proc_macro2::TokenStream>,
+    ) -> Option<proc_macro2::TokenStream> {
+        let name = self.as_impl_name(struct_name, field_name)?;
+        Some(quote::quote!(, #mod_name #name))
+    }
+
+    fn as_impl_name(
+        &self,
+        struct_name: &syn::Ident,
+        field_name: &syn::Ident,
+    ) -> Option<syn::Ident> {
+        if self.min.is_none() && self.max.is_none() {
+            return None;
+        }
+
+        let field_name_camel = {
+            let field_name = field_name.to_string();
+            let mut out = String::with_capacity(field_name.len());
+            let mut capitalize_next = false;
+
+            let mut char_iter = field_name.chars();
+            match char_iter.next().unwrap() {
+                '_' => capitalize_next = true,
+                c => {
+                    out.extend(c.to_uppercase());
+                }
+            }
+
+            while let Some(c) = char_iter.next() {
+                if c == '_' {
+                    capitalize_next = true;
+                } else if capitalize_next {
+                    out.extend(c.to_uppercase());
+                    capitalize_next = false;
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        };
+
+        quote::format_ident!("{struct_name}{field_name_camel}ArrayBounds").into()
+    }
+
+    fn as_inline_definition(
+        &self,
+        ty: &syn::Type,
+        struct_name: &syn::Ident,
+        field_name: &syn::Ident,
+    ) -> Option<proc_macro2::TokenStream> {
+        let name = self.as_impl_name(struct_name, field_name)?;
+
+        use quote::quote;
+        let max = self
+            .max
+            .as_ref()
+            .map(|max| quote!(const MAX: Option<#ty> = Some(#max);));
+        let min = self
+            .min
+            .as_ref()
+            .map(|min| quote!(const MIN: Option<#ty> = Some(#min);));
+
+        Some(quote! {
+            pub struct #name;
+            impl ::#KRATE::array::ArrayBounds<#ty> for #name {
+                #min
+                #max
+            }
+        })
+    }
+}
+
 fn parse_normal_field(
     input: syn::parse::ParseStream,
     attrs: Vec<syn::Attribute>,
@@ -137,6 +220,13 @@ impl syn::parse::Parse for AtomField {
             crate::definition::singular_attr(&mut attrs, "skip_error_detection", |_| Ok(()))?
                 .is_some();
 
+        let min_array_len = crate::definition::singular_attr(&mut attrs, "min_length", |attr| {
+            attr.parse_args::<syn::LitInt>()
+        })?;
+        let max_array_len = crate::definition::singular_attr(&mut attrs, "max_length", |attr| {
+            attr.parse_args::<syn::LitInt>()
+        })?;
+
         enum AttrKind {
             Atom,
             Struct,
@@ -162,7 +252,7 @@ impl syn::parse::Parse for AtomField {
             .next()
             .map(|(idx, kind)| (attrs.swap_remove(idx), kind));
 
-        let kind = match atom_attr {
+        let mut kind = match atom_attr {
             Some((attr, AttrKind::Atom)) => AtomFieldKind::parse_from_syn(input, &attr)?,
             Some((attr, AttrKind::Struct)) => AtomFieldKind::Struct(
                 parse_normal_field(input, attrs)?,
@@ -172,6 +262,40 @@ impl syn::parse::Parse for AtomField {
                 AtomFieldKind::Struct(parse_normal_field(input, attrs)?, StructFieldAttr::Normal)
             }
         };
+
+        match (&mut kind, min_array_len.clone(), max_array_len.clone()) {
+            (
+                AtomFieldKind::Struct(
+                    _,
+                    StructFieldAttr::DynamicArray { bounds, .. }
+                    | StructFieldAttr::PredicatedArray { bounds, .. }
+                    | StructFieldAttr::NullTerminatedArray { bounds, .. }
+                    | StructFieldAttr::PascalString { bounds, .. }
+                    | StructFieldAttr::NullTerminatedString { bounds, .. },
+                ),
+                _,
+                _,
+            ) => {
+                bounds.min = min_array_len;
+                bounds.max = max_array_len;
+            }
+            // FIXME: trailing & children are not iterated over during parse
+            // so their length is unknown until iteration, making bounds less useful
+            (
+                AtomFieldKind::Struct(_, StructFieldAttr::TrailingArray { .. })
+                | AtomFieldKind::Children { .. },
+                Some(_),
+                _,
+            )
+            | (
+                AtomFieldKind::Struct(_, StructFieldAttr::TrailingArray { .. })
+                | AtomFieldKind::Children { .. },
+                _,
+                Some(_),
+            ) => panic!("array bounds are not supported for children/trailing yet"),
+            (_, Some(_), _) | (_, _, Some(_)) => panic!("array bounds are not supported"),
+            _ => (),
+        }
 
         Ok(Self {
             kind,
@@ -198,6 +322,7 @@ impl AtomFields {
         tag: Option<&Tag>,
         definition_endianess: Option<&Endianess>,
         error_detection: Option<&ErrorDetection>,
+        struct_name: &syn::Ident,
     ) -> Option<proc_macro2::TokenStream> {
         use quote::quote;
         let payload_len = AtomFields::nested_payload_len(payload_len, fields);
@@ -212,6 +337,7 @@ impl AtomFields {
                 tag.as_ref(),
                 definition_endianess,
                 error_detection,
+                struct_name,
             )
         });
 
@@ -467,13 +593,16 @@ impl AtomField {
         atom_mod: Option<&syn::Ident>,
         payload_len: Option<&PayloadLength>,
         generics: &syn::Generics,
+        struct_name: &syn::Ident,
     ) -> Option<proc_macro2::TokenStream> {
         use quote::quote;
 
         let mod_name = atom_mod.map(|name| quote!(#name::));
 
         Some(match &self.kind {
-            AtomFieldKind::Struct(f, attr) => return attr.as_field_decl(f, payload_len),
+            AtomFieldKind::Struct(f, attr) => {
+                return attr.as_field_decl(f, payload_len, struct_name, mod_name.as_ref());
+            }
             AtomFieldKind::Children { size_ty, kind, .. } => match (kind, size_ty) {
                 (ChildrenKind::Atom, Some(size_ty)) => {
                     quote! {
@@ -544,6 +673,7 @@ impl AtomField {
         &self,
         payload_len: Option<&PayloadLength>,
         generics: &syn::Generics,
+        struct_name: &syn::Ident,
     ) -> Option<proc_macro2::TokenStream> {
         match &self.kind {
             AtomFieldKind::Struct(field, StructFieldAttr::ReuseCondition) => {
@@ -552,9 +682,9 @@ impl AtomField {
                     endianess: self.endianess.clone(),
                     skip_error_detection: self.skip_error_detection.clone(),
                 };
-                this.as_field_decl(None, payload_len, generics)
+                this.as_field_decl(None, payload_len, generics, struct_name)
             }
-            _ => self.as_field_decl(None, payload_len, generics),
+            _ => self.as_field_decl(None, payload_len, generics, struct_name),
         }
     }
 
@@ -679,6 +809,7 @@ impl AtomField {
         tag: Option<&Tag>,
         definition_endianess: Option<&Endianess>,
         error_detection: Option<&ErrorDetection>,
+        struct_name: &syn::Ident,
     ) -> Option<proc_macro2::TokenStream> {
         use quote::quote;
 
@@ -713,6 +844,8 @@ impl AtomField {
                     payload_len,
                     &format_options,
                     format_reader.as_ref(),
+                    struct_name,
+                    &mod_name,
                 );
             }
             AtomFieldKind::Children {
@@ -814,6 +947,7 @@ impl AtomField {
                                 tag.as_ref(),
                                 definition_endianess,
                                 error_detection,
+                                struct_name,
                             )
                         });
                         let collection = fields.iter().filter_map(|f| f.as_collection());
@@ -928,10 +1062,34 @@ impl AtomField {
         tag: Option<&Tag>,
         definition_endianess: Option<&Endianess>,
         error_detection: Option<&ErrorDetection>,
+        struct_name: &syn::Ident,
     ) -> Option<proc_macro2::TokenStream> {
         use quote::quote;
         Some(match &self.kind {
-            AtomFieldKind::Struct(_, _) => return None,
+            AtomFieldKind::Struct(field, attr_kind) => match attr_kind {
+                StructFieldAttr::DynamicArray {
+                    length_ty, bounds, ..
+                }
+                | StructFieldAttr::PascalString {
+                    length_ty, bounds, ..
+                } => {
+                    return bounds.as_inline_definition(
+                        length_ty,
+                        struct_name,
+                        field.ident.as_ref().unwrap(),
+                    );
+                }
+                StructFieldAttr::PredicatedArray { bounds, .. }
+                | StructFieldAttr::NullTerminatedArray { bounds, .. }
+                | StructFieldAttr::NullTerminatedString { bounds, .. } => {
+                    return bounds.as_inline_definition(
+                        &syn::parse_quote!(usize),
+                        struct_name,
+                        field.ident.as_ref().unwrap(),
+                    );
+                }
+                _ => return None,
+            },
             AtomFieldKind::Children { children, kind, .. } => {
                 let children_name = match kind {
                     ChildrenKind::Atom => quote::format_ident!("Child"),
@@ -1283,6 +1441,7 @@ impl AtomField {
                     tag,
                     definition_endianess,
                     error_detection,
+                    struct_name,
                 );
 
                 match cond.group().unwrap() {
@@ -1296,9 +1455,9 @@ impl AtomField {
                             definition_endianess,
                         );
 
-                        let fs = fields
-                            .iter()
-                            .filter_map(|f| f.as_variant_decl(payload_len.as_ref(), generics));
+                        let fs = fields.iter().filter_map(|f| {
+                            f.as_variant_decl(payload_len.as_ref(), generics, struct_name)
+                        });
 
                         let definitions = fields.iter().filter_map(|field| {
                             field.as_inline_definition(
@@ -1310,6 +1469,7 @@ impl AtomField {
                                 tag.as_ref(),
                                 definition_endianess,
                                 error_detection,
+                                struct_name,
                             )
                         });
 
@@ -1361,7 +1521,7 @@ impl AtomField {
                             let payload_len = AtomFields::nested_payload_len(payload_len, &v.fields);
                             let helper_fns = crate::conditional::ConditionalVariant::format_helper_fns(&v.variant_name, &v.fields, generics, definition_endianess);
 
-                            let fs = v.fields.iter().filter_map(|f| f.as_variant_decl(payload_len.as_ref(), generics));
+                            let fs = v.fields.iter().filter_map(|f| f.as_variant_decl(payload_len.as_ref(), generics, struct_name));
 
                             let mut generics = generics.clone();
                             generics.params.push(syn::parse_quote!(__Offset = usize));
@@ -1399,6 +1559,7 @@ impl AtomField {
                                     tag.as_ref(),
                                     definition_endianess,
                                     error_detection,
+                                    struct_name,
                                 )
                             })
                         });
@@ -1563,6 +1724,7 @@ pub enum StructFieldAttr {
     DynamicArray {
         zero_relative: syn::LitBool,
         length_ty: syn::Type,
+        bounds: ArrayBounds,
     },
     // declaration of a field with an expected val
     // the general case of a reserved field
@@ -1590,12 +1752,15 @@ pub enum StructFieldAttr {
     // some_field: String,
     PascalString {
         length_ty: syn::Type,
+        bounds: ArrayBounds,
     },
     // definition of a null terminated string
     //
     // #[null_terminated_string]
     // some_field: String,
-    NullTerminatedString,
+    NullTerminatedString {
+        bounds: ArrayBounds,
+    },
     // declaration of a trailing array
     //
     // #[trailing_array]
@@ -1612,7 +1777,9 @@ pub enum StructFieldAttr {
     //
     // #[null_terminated_array]
     // null_terminated: u32
-    NullTerminatedArray,
+    NullTerminatedArray {
+        bounds: ArrayBounds,
+    },
     // delcaration of a predicated array
     // items will be added until the predicate_fn is true,
     // in which case either the element with which matches the predicate fn will be added if
@@ -1623,6 +1790,7 @@ pub enum StructFieldAttr {
     PredicatedArray {
         predicate_fn: syn::Expr,
         include_predicate: syn::LitBool,
+        bounds: ArrayBounds,
     },
     // declaration of the length of the trailing payload
     // at the moment it only supports non-inclusive length
@@ -1733,6 +1901,7 @@ impl StructFieldAttr {
             Self::DynamicArray {
                 zero_relative,
                 length_ty,
+                bounds: Default::default(),
             }
         } else if path.is_ident("reserved") {
             Self::Reserved
@@ -1740,16 +1909,23 @@ impl StructFieldAttr {
             let val = attr.parse_args::<syn::Expr>()?;
             Self::Expected { val }
         } else if path.is_ident("null_terminated_string") {
-            Self::NullTerminatedString
+            Self::NullTerminatedString {
+                bounds: Default::default(),
+            }
         } else if path.is_ident("pascal_string") {
             let length_ty = attr.parse_args::<syn::Type>()?;
-            Self::PascalString { length_ty }
+            Self::PascalString {
+                length_ty,
+                bounds: Default::default(),
+            }
         } else if path.is_ident("trailing_array") {
             let (len, skip_seek) = SpecifiedLen::parse_from_attr(attr)?;
             assert!(!skip_seek, "skip seek is not supported for trailing_array");
             Self::TrailingArray { len }
         } else if path.is_ident("null_terminated_array") {
-            Self::NullTerminatedArray
+            Self::NullTerminatedArray {
+                bounds: Default::default(),
+            }
         } else if path.is_ident("predicated_array") {
             let PredicatedArrayInfo {
                 predicate_fn,
@@ -1759,6 +1935,7 @@ impl StructFieldAttr {
             Self::PredicatedArray {
                 predicate_fn,
                 include_predicate,
+                bounds: Default::default(),
             }
         } else if path.is_ident("padded") {
             let (len, skip_seek) = SpecifiedLen::parse_from_attr(attr)?;
@@ -1821,6 +1998,8 @@ impl StructFieldAttr {
         payload_len: Option<&PayloadLength>,
         format_options: &proc_macro2::TokenStream,
         format_reader: Option<&proc_macro2::TokenStream>,
+        struct_name: &syn::Ident,
+        mod_name: &proc_macro2::TokenStream,
     ) -> Option<proc_macro2::TokenStream> {
         let name = &field.ident;
         let ty = &field.ty;
@@ -1855,30 +2034,37 @@ impl StructFieldAttr {
             Self::DynamicArray {
                 length_ty,
                 zero_relative,
+                bounds,
             } => {
+                let mod_name = quote!(#mod_name::);
+                let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), Some(&mod_name));
                 quote! {
                     let #name = {
                         #format_reader
                         #format_options
-                        <::#KRATE::array::DynamicArray::<__Offset, #length_ty, #ty, #zero_relative> as ::#KRATE::parse::Parse<__Offset>>::parse(reader, &opts)?
+                        <::#KRATE::array::DynamicArray::<__Offset, #length_ty, #ty, #zero_relative #bounds> as ::#KRATE::parse::Parse<__Offset>>::parse(reader, &opts)?
                     };
                 }
             }
-            Self::PredicatedArray { predicate_fn, include_predicate } => {
+            Self::PredicatedArray { predicate_fn, include_predicate, bounds } => {
+                let mod_name = quote!(#mod_name::);
+                let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), Some(&mod_name));
                 quote! {
                     let #name = {
                         #format_reader
                         #format_options
-                        ::#KRATE::array::PredicatedArray::<#ty, #include_predicate, __Offset>::parse_with_predicate(reader, &opts, #predicate_fn)?
+                        ::#KRATE::array::PredicatedArray::<#ty, #include_predicate #bounds, __Offset>::parse_with_predicate(reader, &opts, #predicate_fn)?
                     };
                 }
             }
-            Self::NullTerminatedArray => {
+            Self::NullTerminatedArray { bounds } => {
+                let mod_name = quote!(#mod_name::);
+                let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), Some(&mod_name));
                 quote! {
                     let #name = {
                         #format_reader
                         #format_options
-                        <::#KRATE::array::NullTerminated::<__Offset, #ty> as ::#KRATE::parse::Parse<__Offset>>::parse(reader, &opts)?
+                        <::#KRATE::array::NullTerminated::<__Offset, #ty #bounds> as ::#KRATE::parse::Parse<__Offset>>::parse(reader, &opts)?
                     };
                 }
             }
@@ -2031,22 +2217,27 @@ impl StructFieldAttr {
                 }.into()
             }
             Self::PascalString {
-                length_ty
+                length_ty,
+                bounds,
             } => {
+                let mod_name = quote!(#mod_name::);
+                let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), Some(&mod_name));
                 quote! {
                     let #name = {
                         #format_reader
                         #format_options
-                        <::#KRATE::string::PascalString::<__Offset, #length_ty> as ::#KRATE::parse::Parse<__Offset>>::parse(reader, &opts)?
+                        <::#KRATE::string::PascalString::<__Offset, #length_ty #bounds> as ::#KRATE::parse::Parse<__Offset>>::parse(reader, &opts)?
                     };
                 }
             }
-            Self::NullTerminatedString => {
+            Self::NullTerminatedString { bounds } => {
+                let mod_name = quote!(#mod_name::);
+                let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), Some(&mod_name));
                 quote! {
                     let #name = {
                         #format_reader
                         #format_options
-                        <::#KRATE::string::NullTerminatedString<__Offset> as ::#KRATE::parse::Parse<__Offset>>::parse(reader, &opts)?
+                        <::#KRATE::string::NullTerminatedString<__Offset #bounds> as ::#KRATE::parse::Parse<__Offset>>::parse(reader, &opts)?
                     };
                 }
             }
@@ -2085,9 +2276,9 @@ impl StructFieldAttr {
             | Self::Padded { .. }
             | Self::PascalString { .. }
             | Self::ReuseCondition
-            | Self::NullTerminatedArray
+            | Self::NullTerminatedArray { .. }
             | Self::PredicatedArray { .. }
-            | Self::NullTerminatedString => quote! {
+            | Self::NullTerminatedString { .. } => quote! {
                 #name,
             }
             .into(),
@@ -2098,6 +2289,8 @@ impl StructFieldAttr {
         &self,
         field: &syn::Field,
         payload_len: Option<&PayloadLength>,
+        struct_name: &syn::Ident,
+        mod_name: Option<&proc_macro2::TokenStream>,
     ) -> Option<proc_macro2::TokenStream> {
         let name = &field.ident;
         let ty = &field.ty;
@@ -2120,21 +2313,27 @@ impl StructFieldAttr {
             Self::DynamicArray {
                 zero_relative,
                 length_ty,
+                bounds,
             } => {
+                let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), mod_name);
                 quote! {
-                    pub #name: ::#KRATE::array::DynamicArray<__Offset, #length_ty, #ty, #zero_relative>
+                    pub #name: ::#KRATE::array::DynamicArray<__Offset, #length_ty, #ty, #zero_relative #bounds>
                 }
             }
-            Self::NullTerminatedArray => {
+            Self::NullTerminatedArray { bounds } => {
+                let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), mod_name);
                 quote! {
-                    pub #name: ::#KRATE::array::NullTerminated<__Offset, #ty>
+                    pub #name: ::#KRATE::array::NullTerminated<__Offset, #ty #bounds>
                 }
             }
             Self::PredicatedArray {
-                include_predicate, ..
+                include_predicate,
+                bounds,
+                ..
             } => {
+                let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), mod_name);
                 quote! {
-                    pub #name: ::#KRATE::array::PredicatedArray<#ty, #include_predicate, __Offset>
+                    pub #name: ::#KRATE::array::PredicatedArray<#ty, #include_predicate #bounds, __Offset>
                 }
             }
             Self::TrailingArray { len } => {
@@ -2185,14 +2384,16 @@ impl StructFieldAttr {
                     }
                 }
             }
-            Self::PascalString { length_ty } => {
+            Self::PascalString { length_ty, bounds } => {
+                let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), mod_name);
                 quote! {
-                    pub #name: ::#KRATE::string::PascalString<__Offset, #length_ty>
+                    pub #name: ::#KRATE::string::PascalString<__Offset, #length_ty #bounds>
                 }
             }
-            Self::NullTerminatedString => {
+            Self::NullTerminatedString { bounds } => {
+                let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), mod_name);
                 quote! {
-                    pub #name: ::#KRATE::string::NullTerminatedString<__Offset>
+                    pub #name: ::#KRATE::string::NullTerminatedString<__Offset #bounds>
                 }
             }
         })
@@ -2222,7 +2423,7 @@ impl StructFieldAttr {
             | Self::ReuseCondition
             | Self::PascalString { .. }
             | Self::ErrorDetection { .. }
-            | Self::NullTerminatedString => {
+            | Self::NullTerminatedString { .. } => {
                 return None;
             }
             Self::TrailingArray { .. } => {
@@ -2241,7 +2442,7 @@ impl StructFieldAttr {
                     }
                 }
             }
-            Self::NullTerminatedArray => {
+            Self::NullTerminatedArray { .. } => {
                 quote! {
                     pub fn #name<__Options, __Reader: ::#KRATE::reader::Reader<__Offset> + ::#KRATE::reader::SwapOffsets<__Offset>>(&self, reader: __Reader, opts: __Options) -> ::#KRATE::trailing::TrailingIterator<#options_ty, __Offset, __Reader, #ty> {
                         #format_options
@@ -2252,6 +2453,7 @@ impl StructFieldAttr {
             Self::DynamicArray {
                 zero_relative,
                 length_ty,
+                ..
             } => {
                 quote! {
                     pub fn #name<__Options, __Reader: ::#KRATE::reader::Reader<__Offset> + ::#KRATE::reader::SwapOffsets<__Offset>>(&self, reader: __Reader, opts: __Options) -> ::#KRATE::array::DynamicArrayIter<#options_ty, __Offset, __Reader, #length_ty, #ty, #zero_relative> {
@@ -2287,7 +2489,7 @@ impl StructFieldAttr {
             | Self::ReuseCondition
             | Self::PascalString { .. }
             | Self::ErrorDetection { .. }
-            | Self::NullTerminatedString => {
+            | Self::NullTerminatedString { .. } => {
                 return None;
             }
             Self::TrailingArray { .. } => {
@@ -2309,7 +2511,7 @@ impl StructFieldAttr {
                     }
                 }
             }
-            Self::NullTerminatedArray => {
+            Self::NullTerminatedArray { .. } => {
                 let async_name = quote::format_ident!("{name}_async");
                 quote! {
                     pub fn #async_name<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Reader: ::#KRATE::reader::SwapOffsets<__Offset> + ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin>(&self, reader: __Reader, opts: __Options) -> ::#KRATE::trailing::AsyncTrailingIterator<#options_ty, __Offset, __Reader, #ty> {
@@ -2321,6 +2523,7 @@ impl StructFieldAttr {
             Self::DynamicArray {
                 zero_relative,
                 length_ty,
+                ..
             } => {
                 let async_name = quote::format_ident!("{name}_async");
 
@@ -2780,7 +2983,7 @@ pub enum FieldKind<'a> {
     PayloadLength,
     Payload(Option<&'a SpecifiedLen>),
     Trailing(Option<&'a SpecifiedLen>),
-    PredicatedArray(&'a syn::Expr, &'a syn::LitBool),
+    PredicatedArray(&'a syn::Expr, &'a syn::LitBool, &'a ArrayBounds),
     Padded(Option<&'a SpecifiedLen>),
     Reserved,
     Expected(&'a syn::Expr),
@@ -2807,6 +3010,7 @@ impl FieldKind<'_> {
         definition_endianess: Option<&Endianess>,
         error_detection: Option<&ErrorDetection>,
         first: bool,
+        struct_name: &syn::Ident,
     ) -> proc_macro2::TokenStream {
         use quote::quote;
         let options_transition = Endianess::format_state_transition_options(
@@ -2844,7 +3048,7 @@ impl FieldKind<'_> {
                     quote!(::#KRATE::trailing::Trailing::create_fut(#reader_transition, #options_transition))
                 }
             }
-            Self::PredicatedArray(predicate_fn, _) => {
+            Self::PredicatedArray(predicate_fn, _, _) => {
                 quote!(::#KRATE::array::PredicatedArray::create_fut_from_predicate(#reader_transition, #options_transition, #predicate_fn))
             }
             Self::Payload(len) => {
@@ -2952,6 +3156,7 @@ impl FieldKind<'_> {
                             generics.clone(),
                             mod_name,
                             payload_len.as_ref(),
+                            struct_name,
                         );
                         let parse_name = quote::format_ident!("Async{}Parse", name);
                         if let Some((nested_next_name, nested_next_ty, nested_next_kind, nested_next_field)) =
@@ -2972,6 +3177,7 @@ impl FieldKind<'_> {
                                 definition_endianess,
                                 error_detection,
                                 false,
+                                struct_name,
                             );
 
                             let name = if !exhaustive {
@@ -3027,6 +3233,7 @@ pub fn prepare_fields_for_statemachine<'a>(
     mut generics: syn::Generics,
     mod_name: Option<&proc_macro2::TokenStream>,
     payload_len: Option<&PayloadLength>,
+    struct_name: &syn::Ident,
 ) -> Vec<
     Option<(
         syn::Ident,
@@ -3142,19 +3349,21 @@ pub fn prepare_fields_for_statemachine<'a>(
                         assert!(len.is_some() || payload_len.is_some(), "padded field requires either a length specifier or a payload_len field");
                         (name, quote!(#ty), FieldKind::Padded(len.as_ref()))
                     }
-                    StructFieldAttr::PascalString { length_ty } => {
+                    StructFieldAttr::PascalString { length_ty, bounds } => {
+                        let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), mod_name);
                         let name = field.ident.clone().unwrap();
                         (
                             name,
-                            quote!(::#KRATE::string::PascalString<__Offset, #length_ty>),
+                            quote!(::#KRATE::string::PascalString<__Offset, #length_ty #bounds>),
                             FieldKind::Regular,
                         )
                     }
-                    StructFieldAttr::NullTerminatedString => {
+                    StructFieldAttr::NullTerminatedString { bounds } => {
+                        let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), mod_name);
                         let name = field.ident.clone().unwrap();
                         (
                             name,
-                            quote!(::#KRATE::string::NullTerminatedString<__Offset>),
+                            quote!(::#KRATE::string::NullTerminatedString<__Offset #bounds>),
                             FieldKind::Regular,
                         )
                     }
@@ -3171,28 +3380,33 @@ pub fn prepare_fields_for_statemachine<'a>(
                     StructFieldAttr::DynamicArray {
                         length_ty,
                         zero_relative,
+                        bounds,
                     } => {
+                        let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), mod_name);
                         let ty = &field.ty;
                         let name = field.ident.clone().unwrap();
                         (
                             name,
-                            quote!(::#KRATE::array::DynamicArray<__Offset, #length_ty, #ty, #zero_relative>),
+                            quote!(::#KRATE::array::DynamicArray<__Offset, #length_ty, #ty, #zero_relative #bounds>),
                             FieldKind::Regular,
                         )
                     }
-                    StructFieldAttr::NullTerminatedArray => {
+                    StructFieldAttr::NullTerminatedArray { bounds } => {
+                        let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), mod_name);
                         let ty = &field.ty;
                         let name = field.ident.clone().unwrap();
                         (
                             name,
-                            quote!(::#KRATE::array::NullTerminated<__Offset, #ty>),
+                            quote!(::#KRATE::array::NullTerminated<__Offset, #ty #bounds>),
                             FieldKind::Regular,
                         )
                     }
-                    StructFieldAttr::PredicatedArray { predicate_fn, include_predicate } => {
+                    StructFieldAttr::PredicatedArray { predicate_fn, include_predicate, bounds } => {
+                        let array_bounds = &bounds;
+                        let bounds = bounds.as_type(struct_name, field.ident.as_ref().unwrap(), mod_name);
                         let ty = &field.ty;
                         let name = field.ident.clone().unwrap();
-                        (name, quote!(::#KRATE::array::PredicatedArray<#ty, #include_predicate, __Offset>), FieldKind::PredicatedArray(predicate_fn, include_predicate))
+                        (name, quote!(::#KRATE::array::PredicatedArray<#ty, #include_predicate #bounds, __Offset>), FieldKind::PredicatedArray(predicate_fn, include_predicate, array_bounds))
                     }
                     StructFieldAttr::TrailingArray { len } => {
                         let ty = &field.ty;
@@ -3241,6 +3455,7 @@ pub fn format_statemachine_nop_impl(
         proc_macro2::TokenStream,
         Option<Endianess>,
     ) -> proc_macro2::TokenStream,
+    struct_name: &syn::Ident,
 ) -> (
     proc_macro2::TokenStream,
     Option<proc_macro2::TokenStream>,
@@ -3270,6 +3485,7 @@ pub fn format_statemachine_nop_impl(
             definition_endianess,
             error_detection,
             true,
+            struct_name,
         );
 
         let hasher_storage = error_detection_reader.map(|h| h.err()).flatten().map(|_| {
@@ -3357,8 +3573,13 @@ pub fn format_variant_state_change<'a>(
     let payload_len = AtomFields::nested_payload_len(payload_len, fields);
     let tag = AtomFields::nested_tag(tag, fields);
 
-    let typed_fields =
-        prepare_fields_for_statemachine(fields, generics.clone(), mod_name, payload_len.as_ref());
+    let typed_fields = prepare_fields_for_statemachine(
+        fields,
+        generics.clone(),
+        mod_name,
+        payload_len.as_ref(),
+        struct_name,
+    );
 
     let format_nested_conditional = |toks| {
         let match_fields = match_fields.clone();
@@ -3436,6 +3657,7 @@ pub fn format_variant_state_change<'a>(
                 format_conditional_state,
                 &generics,
                 root,
+                struct_name,
             );
             quote! {
                 #var
@@ -3632,14 +3854,19 @@ pub fn format_statemachine_fields(
                             }
                         })
                     }
-                    FieldKind::PredicatedArray(_, include_predicate) => {
+                    FieldKind::PredicatedArray(_, include_predicate, bounds) => {
                         let AtomFieldKind::Struct(field, _) = &fields[idx].kind else {
                             unreachable!();
                         };
+                        let bounds = bounds
+                            .as_impl_name(struct_name, field.ident.as_ref().unwrap())
+                            .map(|t| quote!(#t))
+                            .unwrap_or(quote!(()));
+
                         let ty = &field.ty;
                         ErrorDetection::format_with_reader_ty(
                             reader_hash_ty,
-                            |reader_ty| quote!(#name: ::#KRATE::array::AsyncPredicatedParse<#options_ty, __Offset, #reader_ty, #ty, fn(&<#ty as ::#KRATE::parse::Parsed>::Output<__Offset>) -> bool, #include_predicate>),
+                            |reader_ty| quote!(#name: ::#KRATE::array::AsyncPredicatedParse<#options_ty, __Offset, #reader_ty, #ty, fn(&<#ty as ::#KRATE::parse::Parsed>::Output<__Offset>) -> bool, #include_predicate, #mod_name #bounds>),
                         )
                     }
                     FieldKind::Trailing(len) => {
@@ -3795,6 +4022,7 @@ pub fn format_statemachine_fields(
                     format_conditional_state,
                     &generics,
                     root,
+                    struct_name,
                 );
                 quote! {
                     #next_fut
@@ -4043,6 +4271,7 @@ pub fn format_statemachine_next_state(
     format_conditional_state: &dyn Fn(proc_macro2::TokenStream) -> proc_macro2::TokenStream,
     generics: &syn::Generics,
     root: bool,
+    struct_name: &syn::Ident,
 ) -> (
     syn::Ident,
     proc_macro2::TokenStream,
@@ -4081,6 +4310,7 @@ pub fn format_statemachine_next_state(
         definition_endianess,
         error_detection,
         false,
+        struct_name,
     );
 
     let hasher_storage = error_detection_reader
@@ -4142,6 +4372,7 @@ pub fn format_async_statemachine(
         generics.clone(),
         mod_name.as_ref(),
         payload_len.as_ref(),
+        struct_name,
     );
     use quote::quote;
 
@@ -4205,6 +4436,7 @@ pub fn format_async_statemachine(
         definition_endianess,
         error_detection,
         &format_state_transition,
+        struct_name,
     );
 
     let where_clause = generics

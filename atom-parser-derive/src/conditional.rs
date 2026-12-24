@@ -407,6 +407,7 @@ impl ConditionalVariant {
         tag: Option<&Tag>,
         definition_endianess: Option<&Endianess>,
         error_detection: Option<&ErrorDetection>,
+        struct_name: &syn::Ident,
     ) -> proc_macro2::TokenStream {
         let (parse_impl_generics, parse_ty_generics, parse_where_clause) =
             parse_generics.split_for_impl();
@@ -419,6 +420,7 @@ impl ConditionalVariant {
             generics.clone(),
             None,
             payload_len.as_ref(),
+            struct_name,
         );
 
         let parse_name = quote::format_ident!("Async{}Parse", vname);
@@ -443,7 +445,7 @@ impl ConditionalVariant {
 
         let storage_fields = fields
             .iter()
-            .filter_map(|f| f.as_field_decl(None, payload_len.as_ref(), generics));
+            .filter_map(|f| f.as_field_decl(None, payload_len.as_ref(), generics, struct_name));
 
         let storage_name = quote::format_ident!("Async{}Storage", vname);
         let (_, nop_variant, _, nop_borrow) = crate::field::format_statemachine_nop_impl(
@@ -456,6 +458,7 @@ impl ConditionalVariant {
             definition_endianess,
             error_detection,
             &|_, _| Default::default(),
+            struct_name,
         );
 
         let pd_generics = generics
@@ -772,6 +775,7 @@ impl Conditionals {
         tag: Option<&Tag>,
         definition_endianess: Option<&Endianess>,
         error_detection: Option<&ErrorDetection>,
+        struct_name: &syn::Ident,
     ) -> proc_macro2::TokenStream {
         use quote::quote;
 
@@ -849,6 +853,7 @@ impl Conditionals {
                         tag.as_ref(),
                         definition_endianess,
                         error_detection,
+                        struct_name,
                     )
                 });
 
@@ -864,6 +869,7 @@ impl Conditionals {
                                 tag.as_ref(),
                                 definition_endianess,
                                 error_detection,
+                                struct_name,
                             ))
                         } else {
                             None
@@ -941,6 +947,7 @@ impl Conditionals {
                     tag.as_ref(),
                     definition_endianess,
                     error_detection,
+                    struct_name,
                 );
 
                 let nested = fields.iter().filter_map(|field| {
@@ -952,6 +959,7 @@ impl Conditionals {
                             tag.as_ref(),
                             definition_endianess,
                             error_detection,
+                            struct_name,
                         ))
                     } else {
                         None

@@ -1,10 +1,10 @@
-#[cfg(feature = "async_parsing")]
-use crate::{AsyncIterState, AsyncIterator, AsyncParse, PollReader, TakeReader};
 #[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 use crate::{
-    BacktrackReader, Extent, NullTerminated, Offset, Options, ParseError, Parsed, Readable,
-    SwapOffsets, TrailingReader, TryFromIntError,
+    ArrayBounds, BacktrackReader, Extent, NullTerminated, Offset, Options, ParseError, Parsed,
+    Readable, SwapOffsets, TrailingReader, TryFromIntError,
 };
+#[cfg(feature = "async_parsing")]
+use crate::{AsyncIterState, AsyncIterator, AsyncParse, PollReader, TakeReader};
 #[cfg(feature = "sync_parsing")]
 use crate::{Parse, Reader};
 
@@ -252,16 +252,16 @@ impl<P, O: Offset, R: SwapOffsets<O> + Reader<O>, T> TrailingIterator<P, O, R, T
         ))
     }
 
-    pub fn from_null_terminated(
-        null_terminated: &NullTerminated<O, T>,
+    pub fn from_null_terminated<B: ArrayBounds<usize>>(
+        null_terminated: &NullTerminated<O, T, B>,
         reader: R,
         opts: P,
     ) -> Self {
         Self::from_extent(null_terminated.extent(), reader, opts)
     }
 
-    pub fn from_predicated<const INCLUDE_PREDICATE: bool>(
-        predicated: &crate::PredicatedArray<T, INCLUDE_PREDICATE, O>,
+    pub fn from_predicated<const INCLUDE_PREDICATE: bool, B: ArrayBounds<usize>>(
+        predicated: &crate::PredicatedArray<T, INCLUDE_PREDICATE, B, O>,
         reader: R,
         opts: P,
     ) -> Self {
@@ -346,16 +346,16 @@ where
         ))
     }
 
-    pub fn from_null_terminated(
-        null_terminated: &NullTerminated<O, T>,
+    pub fn from_null_terminated<B: ArrayBounds<usize>>(
+        null_terminated: &NullTerminated<O, T, B>,
         reader: R,
         opts: P,
     ) -> Self {
         Self::from_extent(null_terminated.extent(), reader, opts)
     }
 
-    pub fn from_predicated<const INCLUDE_PREDICATE: bool>(
-        predicated: &crate::PredicatedArray<T, INCLUDE_PREDICATE, O>,
+    pub fn from_predicated<const INCLUDE_PREDICATE: bool, B: ArrayBounds<usize>>(
+        predicated: &crate::PredicatedArray<T, INCLUDE_PREDICATE, B, O>,
         reader: R,
         opts: P,
     ) -> Self {

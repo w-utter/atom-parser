@@ -1,6 +1,6 @@
+use crate::{ArrayBounds, Extent, Offset, Parsed};
 #[cfg(feature = "async_parsing")]
 use crate::{AsyncParse, AsyncReadCstr, AsyncSeek, PollReader, TakeReader, impl_take_reader};
-use crate::{Extent, Offset, Parsed};
 #[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 use crate::{Options, ParseError, TryFromIntError};
 #[cfg(feature = "sync_parsing")]
@@ -9,12 +9,14 @@ use crate::{Parse, Reader};
 mod pascal {
     use super::*;
 
-    pub struct PascalString<O, S: Parsed> {
+    pub struct PascalString<O, S: Parsed, B: ArrayBounds<<S as Parsed>::Output<O>> = ()> {
         len: <S as Parsed>::Output<O>,
         offset: O,
+        _pd: core::marker::PhantomData<B>,
     }
 
-    impl<O: core::fmt::Debug, S: Parsed> core::fmt::Debug for PascalString<O, S>
+    impl<O: core::fmt::Debug, S: Parsed, B: ArrayBounds<<S as Parsed>::Output<O>>> core::fmt::Debug
+        for PascalString<O, S, B>
     where
         <S as Parsed>::Output<O>: core::fmt::Debug,
     {
@@ -26,16 +28,16 @@ mod pascal {
         }
     }
 
-    impl<U, S: Parsed> Parsed for PascalString<U, S> {
-        type Output<O> = PascalString<U, S>;
+    impl<U, S: Parsed, B: ArrayBounds<<S as Parsed>::Output<U>>> Parsed for PascalString<U, S, B> {
+        type Output<O> = PascalString<U, S, B>;
     }
 
-    impl<O: Offset, S: Parsed> PascalString<O, S>
+    impl<O: Offset, S: Parsed, B: ArrayBounds<<S as Parsed>::Output<O>>> PascalString<O, S, B>
     where
         <S as Parsed>::Output<O>: Copy,
     {
         pub fn extent(&self) -> Extent<O, <S as Parsed>::Output<O>> {
-            let Self { len, offset } = self;
+            let Self { len, offset, _pd } = self;
 
             Extent {
                 offset: *offset,
@@ -45,9 +47,10 @@ mod pascal {
     }
 
     #[cfg(feature = "sync_parsing")]
-    impl<O: Offset, S: Parse<O>> Parse<O> for PascalString<O, S>
+    impl<O: Offset, S: Parse<O>, B: ArrayBounds<<S as Parsed>::Output<O>>> Parse<O>
+        for PascalString<O, S, B>
     where
-        <S as Parsed>::Output<O>: TryInto<O> + Copy,
+        <S as Parsed>::Output<O>: TryInto<O> + Copy + PartialOrd,
     {
         fn parse<T: Reader<O>, P: Options>(
             reader: &mut T,
@@ -57,8 +60,18 @@ mod pascal {
             let offset = reader.offset();
             let length: O = len.try_into().map_err(|_| TryFromIntError)?;
 
+            match (B::MIN, B::MAX) {
+                (Some(min), _) if len < min => return Err(ParseError::ArraySizeTooSmall),
+                (_, Some(max)) if len > max => return Err(ParseError::ArraySizeTooLarge),
+                _ => (),
+            }
+
             reader.seek(length)?;
-            Ok(PascalString { len, offset })
+            Ok(PascalString {
+                len,
+                offset,
+                _pd: core::marker::PhantomData,
+            })
         }
     }
 
@@ -68,13 +81,17 @@ mod pascal {
         O: Offset + Unpin,
         R: PollReader<O> + Unpin,
         S: AsyncParse<O> + Unpin,
+        B,
     >
     where
         <S as AsyncParse<O>>::Fut<P, R>: Unpin,
         <S as Parsed>::Output<O>: Unpin,
         <S as Parsed>::Output<O>: TryInto<O>,
     {
-        Waiting(<S as AsyncParse<O>>::Fut<P, R>),
+        Waiting(
+            <S as AsyncParse<O>>::Fut<P, R>,
+            core::marker::PhantomData<B>,
+        ),
         Seeking {
             offset: O,
             len: <S as Parsed>::Output<O>,
@@ -91,12 +108,13 @@ mod pascal {
         O: Offset + Unpin,
         R: PollReader<O> + Unpin,
         S: AsyncParse<O> + Unpin + Copy,
-    > Future for PascalStringParse<P, O, R, S>
+        B: ArrayBounds<<S as Parsed>::Output<O>> + Unpin,
+    > Future for PascalStringParse<P, O, R, S, B>
     where
         <S as Parsed>::Output<O>: Unpin,
-        <S as Parsed>::Output<O>: TryInto<O> + Copy,
+        <S as Parsed>::Output<O>: TryInto<O> + Copy + PartialOrd,
     {
-        type Output = Result<<PascalString<O, S> as Parsed>::Output<O>, ParseError>;
+        type Output = Result<<PascalString<O, S, B> as Parsed>::Output<O>, ParseError>;
         fn poll(
             mut self: core::pin::Pin<&mut Self>,
             cx: &mut core::task::Context<'_>,
@@ -105,9 +123,9 @@ mod pascal {
             use core::task::Poll;
             loop {
                 match core::mem::replace(&mut *self, Self::Empty) {
-                    Self::Waiting(mut s) => match Pin::new(&mut s).poll(cx) {
+                    Self::Waiting(mut s, _) => match Pin::new(&mut s).poll(cx) {
                         Poll::Pending => {
-                            *self = Self::Waiting(s);
+                            *self = Self::Waiting(s, core::marker::PhantomData);
                             return Poll::Pending;
                         }
                         Poll::Ready(res) => {
@@ -119,6 +137,16 @@ mod pascal {
                                     return Poll::Ready(Err(e));
                                 }
                             };
+
+                            match (B::MIN, B::MAX) {
+                                (Some(min), _) if res < min => {
+                                    return Poll::Ready(Err(ParseError::ArraySizeTooSmall));
+                                }
+                                (_, Some(max)) if res > max => {
+                                    return Poll::Ready(Err(ParseError::ArraySizeTooLarge));
+                                }
+                                _ => (),
+                            }
 
                             let len = res
                                 .try_into()
@@ -151,7 +179,11 @@ mod pascal {
                         Poll::Ready(res) => {
                             let reader = fut.reader;
                             *self = Self::Done(reader, opts);
-                            return Poll::Ready(Ok(res.map(|_| PascalString { offset, len })?));
+                            return Poll::Ready(Ok(res.map(|_| PascalString {
+                                offset,
+                                len,
+                                _pd: core::marker::PhantomData,
+                            })?));
                         }
                     },
                     Self::Done(..) => panic!("polled after done"),
@@ -162,8 +194,13 @@ mod pascal {
     }
 
     #[cfg(feature = "async_parsing")]
-    impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin, S: AsyncParse<O> + Unpin>
-        TakeReader<P, R> for PascalStringParse<P, O, R, S>
+    impl<
+        P: Options + Unpin,
+        O: Offset + Unpin,
+        R: PollReader<O> + Unpin,
+        S: AsyncParse<O> + Unpin,
+        B,
+    > TakeReader<P, R> for PascalStringParse<P, O, R, S, B>
     where
         <S as Parsed>::Output<O>: Unpin,
         <S as Parsed>::Output<O>: TryInto<O>,
@@ -171,7 +208,7 @@ mod pascal {
         impl_take_reader! {}
         fn borrow_reader(&mut self) -> (&mut R, &P) {
             match self {
-                Self::Waiting(w) => w.borrow_reader(),
+                Self::Waiting(w, _) => w.borrow_reader(),
                 Self::Seeking { fut, opts, .. } => (&mut fut.reader, opts),
                 Self::Done(r, opts) => (r, opts),
                 _ => unreachable!(),
@@ -180,17 +217,21 @@ mod pascal {
     }
 
     #[cfg(feature = "async_parsing")]
-    impl<O: Offset + Unpin, S: AsyncParse<O> + Unpin + Copy> AsyncParse<O> for PascalString<O, S>
+    impl<
+        O: Offset + Unpin,
+        S: AsyncParse<O> + Unpin + Copy,
+        B: ArrayBounds<<S as Parsed>::Output<O>> + Unpin,
+    > AsyncParse<O> for PascalString<O, S, B>
     where
         <S as Parsed>::Output<O>: Unpin,
-        <S as Parsed>::Output<O>: TryInto<O> + Copy,
+        <S as Parsed>::Output<O>: TryInto<O> + Copy + PartialOrd,
     {
-        type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = PascalStringParse<P, O, R, S>;
+        type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = PascalStringParse<P, O, R, S, B>;
         fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(
             reader: R,
             options: P,
         ) -> Self::Fut<P, R> {
-            PascalStringParse::Waiting(S::create_fut(reader, options))
+            PascalStringParse::Waiting(S::create_fut(reader, options), core::marker::PhantomData)
         }
     }
 }
@@ -199,28 +240,23 @@ pub use pascal::*;
 mod null_terminated {
     use super::*;
     #[derive(Debug)]
-    pub struct NullTerminatedString<O> {
-        len: O,
-        offset: O,
+    pub struct NullTerminatedString<O, B: ArrayBounds<usize> = ()> {
+        extent: Extent<O, O>,
+        _pd: core::marker::PhantomData<B>,
     }
 
-    impl<U> Parsed for NullTerminatedString<U> {
-        type Output<O> = NullTerminatedString<O>;
+    impl<U, B: ArrayBounds<usize>> Parsed for NullTerminatedString<U, B> {
+        type Output<O> = NullTerminatedString<O, B>;
     }
 
-    impl<O: Offset> NullTerminatedString<O> {
+    impl<O: Offset, B: ArrayBounds<usize>> NullTerminatedString<O, B> {
         pub fn extent(&self) -> Extent<O, O> {
-            let Self { len, offset } = self;
-
-            Extent {
-                len: *len,
-                offset: *offset,
-            }
+            self.extent
         }
     }
 
     #[cfg(feature = "sync_parsing")]
-    impl<O: Offset> Parse<O> for NullTerminatedString<O> {
+    impl<O: Offset, B: ArrayBounds<usize>> Parse<O> for NullTerminatedString<O, B> {
         fn parse<T: Reader<O>, P: Options>(
             reader: &mut T,
             _: P,
@@ -228,18 +264,39 @@ mod null_terminated {
             let offset = reader.offset();
             let len = reader.read_cstr()?;
 
-            Ok(Self { offset, len })
+            match (B::MIN, B::MAX, TryInto::<usize>::try_into(len)) {
+                (Some(min), _, Ok(len)) if len < min => return Err(ParseError::ArraySizeTooSmall),
+                (_, Some(max), Ok(len)) if len > max => return Err(ParseError::ArraySizeTooLarge),
+                (_, Some(_), Err(_)) | (Some(_), _, Err(_)) => {
+                    return Err(ParseError::IntegerConversion(crate::TryFromIntError));
+                }
+                _ => (),
+            }
+
+            Ok(Self {
+                extent: Extent { offset, len },
+                _pd: core::marker::PhantomData,
+            })
         }
     }
 
     #[cfg(feature = "async_parsing")]
-    pub struct NullTerminatedStringParse<P, O, R>(O, AsyncReadCstr<O, R>, P);
+    pub struct NullTerminatedStringParse<P, O, R, B>(
+        O,
+        AsyncReadCstr<O, R>,
+        P,
+        core::marker::PhantomData<B>,
+    );
 
     #[cfg(feature = "async_parsing")]
-    impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> Future
-        for NullTerminatedStringParse<P, O, R>
+    impl<
+        P: Options + Unpin,
+        O: Offset + Unpin,
+        R: PollReader<O> + Unpin,
+        B: ArrayBounds<usize> + Unpin,
+    > Future for NullTerminatedStringParse<P, O, R, B>
     {
-        type Output = Result<NullTerminatedString<O>, ParseError>;
+        type Output = Result<NullTerminatedString<O, B>, ParseError>;
         fn poll(
             mut self: core::pin::Pin<&mut Self>,
             cx: &mut core::task::Context<'_>,
@@ -247,16 +304,33 @@ mod null_terminated {
             use core::pin::Pin;
             use core::task::{Poll, ready};
             let len = ready!(Pin::new(&mut self.1).poll(cx))?;
+
+            match (B::MIN, B::MAX, TryInto::<usize>::try_into(len)) {
+                (Some(min), _, Ok(len)) if len < min => {
+                    return Poll::Ready(Err(ParseError::ArraySizeTooSmall));
+                }
+                (_, Some(max), Ok(len)) if len > max => {
+                    return Poll::Ready(Err(ParseError::ArraySizeTooLarge));
+                }
+                (_, Some(_), Err(_)) | (Some(_), _, Err(_)) => {
+                    return Poll::Ready(Err(ParseError::IntegerConversion(crate::TryFromIntError)));
+                }
+                _ => (),
+            }
+
             Poll::Ready(Ok(NullTerminatedString {
-                offset: self.0,
-                len,
+                extent: Extent {
+                    offset: self.0,
+                    len,
+                },
+                _pd: core::marker::PhantomData,
             }))
         }
     }
 
     #[cfg(feature = "async_parsing")]
-    impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin> TakeReader<P, R>
-        for NullTerminatedStringParse<P, O, R>
+    impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin, B> TakeReader<P, R>
+        for NullTerminatedStringParse<P, O, R, B>
     {
         fn take_reader(self) -> (R, P) {
             (self.1.reader, self.2)
@@ -267,14 +341,22 @@ mod null_terminated {
     }
 
     #[cfg(feature = "async_parsing")]
-    impl<O: Offset + Unpin> AsyncParse<O> for NullTerminatedString<O> {
-        type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = NullTerminatedStringParse<P, O, R>;
+    impl<O: Offset + Unpin, B: ArrayBounds<usize> + Unpin> AsyncParse<O>
+        for NullTerminatedString<O, B>
+    {
+        type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> =
+            NullTerminatedStringParse<P, O, R, B>;
         fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(
             reader: R,
             options: P,
         ) -> Self::Fut<P, R> {
             let offset = reader.offset();
-            NullTerminatedStringParse(offset, AsyncReadCstr::read_cstr(reader), options)
+            NullTerminatedStringParse(
+                offset,
+                AsyncReadCstr::read_cstr(reader),
+                options,
+                core::marker::PhantomData,
+            )
         }
     }
 }

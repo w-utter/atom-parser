@@ -17,3 +17,10 @@ pub mod predicated;
 #[cfg(feature = "async_parsing")]
 pub use predicated::AsyncPredicatedParse;
 pub use predicated::PredicatedArray;
+
+pub trait ArrayBounds<S> {
+    const MIN: Option<S> = None;
+    const MAX: Option<S> = None;
+}
+
+impl<S> ArrayBounds<S> for () {}
