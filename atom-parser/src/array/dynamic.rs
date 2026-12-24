@@ -5,10 +5,16 @@ use crate::{AsyncIterState, AsyncIterator, AsyncParse, PollReader, TakeReader, i
 use crate::{BacktrackReader, Offset, Options, ParseError, SizedChildren, SwapOffsets};
 #[cfg(feature = "sync_parsing")]
 use crate::{Parse, Reader};
+use core::cmp::Ordering;
 
 pub trait ArraySize: Clone + Copy + core::ops::AddAssign + core::cmp::Ord {
     const ZERO: Self;
     const ONE: Self;
+}
+
+pub trait SizedArray: Parsed {
+    type Size: ArraySize;
+    fn size_cmp<O>(lhs: &Self::Size, rhs: &<Self as Parsed>::Output<O>) -> Ordering;
 }
 
 macro_rules! impl_array_size {
@@ -23,6 +29,22 @@ macro_rules! impl_array_size {
         pub trait TryFromArraySize: $(TryFrom<$i> + TryInto<$i>+)+ {}
 
         impl  <T: $(TryFrom<$i> + TryInto<$i>+)+> TryFromArraySize for T { }
+
+        $(
+            impl SizedArray for $i {
+                type Size = Self;
+                fn size_cmp<O>(lhs: &Self, rhs: &Self) -> Ordering {
+                    <$i as core::cmp::Ord>::cmp(lhs, rhs)
+                }
+            }
+
+            impl SizedArray for core::num::NonZero<$i> {
+                type Size = $i;
+                fn size_cmp<O>(lhs: &Self::Size, rhs: &Self) -> Ordering {
+                    <$i as core::cmp::Ord>::cmp(lhs, &rhs.get())
+                }
+            }
+        )*
     }
 }
 
@@ -60,9 +82,9 @@ where
 }
 
 #[cfg(feature = "sync_parsing")]
-pub struct DynamicArrayIter<P, O, R: SwapOffsets<O>, S: Parsed, I, const ZERO_RELATIVE: bool> {
+pub struct DynamicArrayIter<P, O, R: SwapOffsets<O>, S: SizedArray, I, const ZERO_RELATIVE: bool> {
     size: <S as Parsed>::Output<O>,
-    current: <S as Parsed>::Output<O>,
+    current: <S as SizedArray>::Size,
     exhausted: bool,
     pub reader: BacktrackReader<O, R>,
     opts: P,
@@ -70,10 +92,10 @@ pub struct DynamicArrayIter<P, O, R: SwapOffsets<O>, S: Parsed, I, const ZERO_RE
 }
 
 #[cfg(feature = "sync_parsing")]
-impl<P, O: Offset, R: SwapOffsets<O>, S: Parsed, I, const ZERO_RELATIVE: bool>
+impl<P, O: Offset, R: SwapOffsets<O>, S: SizedArray, I, const ZERO_RELATIVE: bool>
     DynamicArrayIter<P, O, R, S, I, ZERO_RELATIVE>
 where
-    <S as Parsed>::Output<O>: ArraySize,
+    <S as Parsed>::Output<O>: Copy,
 {
     pub fn from_dynamic_array(
         arr: &DynamicArray<O, S, I, ZERO_RELATIVE>,
@@ -92,7 +114,7 @@ where
     fn new(size: <S as Parsed>::Output<O>, reader: R, offset: O, opts: P) -> Self {
         Self {
             size,
-            current: <<S as Parsed>::Output<O>>::ZERO,
+            current: <<S as SizedArray>::Size>::ZERO,
             exhausted: false,
             reader: BacktrackReader::new(reader, offset),
             opts,
@@ -106,9 +128,9 @@ where
 }
 
 #[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
-fn dynamic_array_iter_has_next<const ZERO_RELATIVE: bool, S: ArraySize>(
-    current: &mut S,
-    max_size: &S,
+fn dynamic_array_iter_has_next<const ZERO_RELATIVE: bool, S: SizedArray, O>(
+    current: &mut <S as SizedArray>::Size,
+    max_size: &<S as Parsed>::Output<O>,
     exhausted: &mut bool,
 ) -> bool {
     let has_next = if ZERO_RELATIVE {
@@ -116,21 +138,24 @@ fn dynamic_array_iter_has_next<const ZERO_RELATIVE: bool, S: ArraySize>(
         if *exhausted {
             false
         } else {
-            *current <= *max_size
+            matches!(
+                S::size_cmp(current, max_size),
+                Ordering::Less | Ordering::Equal
+            )
         }
     } else {
         // exclusive range
-        *current < *max_size
+        matches!(S::size_cmp(current, max_size), Ordering::Less)
     };
 
     if !has_next {
         return false;
     }
 
-    if ZERO_RELATIVE && current == max_size {
+    if ZERO_RELATIVE && matches!(S::size_cmp(current, max_size), Ordering::Equal) {
         *exhausted = true;
     } else {
-        *current += S::ONE;
+        *current += <<S as SizedArray>::Size>::ONE;
     }
     true
 }
@@ -140,16 +165,14 @@ impl<
     P: Options,
     O: Offset,
     R: Reader<O> + SwapOffsets<O>,
-    S: Parsed,
+    S: SizedArray,
     I: Parse<O>,
     const ZERO_RELATIVE: bool,
 > Iterator for DynamicArrayIter<P, O, R, S, I, ZERO_RELATIVE>
-where
-    <S as Parsed>::Output<O>: ArraySize,
 {
     type Item = Result<<I as Parsed>::Output<O>, ParseError>;
     fn next(&mut self) -> Option<Self::Item> {
-        let has_next = dynamic_array_iter_has_next::<ZERO_RELATIVE, _>(
+        let has_next = dynamic_array_iter_has_next::<ZERO_RELATIVE, S, _>(
             &mut self.current,
             &self.size,
             &mut self.exhausted,
@@ -167,14 +190,14 @@ pub struct AsyncDynamicArrayIter<
     P: Options + Unpin,
     O: Offset + Unpin,
     R: SwapOffsets<O> + PollReader<O> + Unpin,
-    S: Parsed,
+    S: SizedArray,
     I: AsyncParse<O>,
     const ZERO_RELATIVE: bool,
 > where
     <I as Parsed>::Output<O>: Unpin,
 {
     size: <S as Parsed>::Output<O>,
-    current: <S as Parsed>::Output<O>,
+    current: <S as SizedArray>::Size,
     exhausted: bool,
 
     state: AsyncIterState<P, BacktrackReader<O, R>, I::Fut<P, BacktrackReader<O, R>>>,
@@ -185,13 +208,13 @@ impl<
     P: Options + Unpin,
     O: Offset + Unpin,
     R: SwapOffsets<O> + PollReader<O> + Unpin,
-    S: Parsed,
+    S: SizedArray + Parsed,
     I: AsyncParse<O>,
     const ZERO_RELATIVE: bool,
 > AsyncDynamicArrayIter<P, O, R, S, I, ZERO_RELATIVE>
 where
     <I as Parsed>::Output<O>: Unpin,
-    <S as Parsed>::Output<O>: ArraySize + Unpin,
+    <S as Parsed>::Output<O>: Copy,
 {
     pub fn from_dynamic_array(
         arr: &DynamicArray<O, S, I, ZERO_RELATIVE>,
@@ -211,15 +234,17 @@ where
         let reader = BacktrackReader::new(reader, offset);
 
         let mut exhausted = false;
-        let mut current = <<S as Parsed>::Output<O> as ArraySize>::ZERO;
+        let mut current = <<S as SizedArray>::Size as ArraySize>::ZERO;
 
-        let state =
-            if dynamic_array_iter_has_next::<ZERO_RELATIVE, _>(&mut current, &size, &mut exhausted)
-            {
-                AsyncIterState::Iterating(I::create_fut(reader, opts))
-            } else {
-                AsyncIterState::Done(reader, opts)
-            };
+        let state = if dynamic_array_iter_has_next::<ZERO_RELATIVE, S, _>(
+            &mut current,
+            &size,
+            &mut exhausted,
+        ) {
+            AsyncIterState::Iterating(I::create_fut(reader, opts))
+        } else {
+            AsyncIterState::Done(reader, opts)
+        };
 
         Self {
             size,
@@ -240,13 +265,14 @@ impl<
     P: Options + Unpin,
     O: Offset + Unpin,
     R: SwapOffsets<O> + PollReader<O> + Unpin,
-    S: Parsed,
+    S: SizedArray,
     I: AsyncParse<O> + Unpin,
     const ZERO_RELATIVE: bool,
 > AsyncIterator for AsyncDynamicArrayIter<P, O, R, S, I, ZERO_RELATIVE>
 where
     <I as Parsed>::Output<O>: Unpin,
-    <S as Parsed>::Output<O>: ArraySize + Unpin,
+    <S as Parsed>::Output<O>: Unpin,
+    <S as SizedArray>::Size: Unpin,
 {
     type Item = Result<<I as Parsed>::Output<O>, ParseError>;
     fn poll_next(
@@ -256,30 +282,21 @@ where
         use core::pin::Pin;
         use core::task::Poll;
 
-        let mut this = core::mem::replace(
-            &mut *self,
-            Self {
-                size: <<S as Parsed>::Output<O>>::ZERO,
-                current: <<S as Parsed>::Output<O>>::ZERO,
-                exhausted: false,
-                state: AsyncIterState::Empty,
-            },
-        );
-        match this.state {
+        let this = &mut *self;
+        let mut state = core::mem::replace(&mut this.state, AsyncIterState::Empty);
+        match state {
             AsyncIterState::Done(r, o) => {
-                this.state = AsyncIterState::Done(r, o);
-                core::mem::swap(&mut *self, &mut this);
+                self.state = AsyncIterState::Done(r, o);
                 return Poll::Ready(None);
             }
             AsyncIterState::Iterating(mut i) => match Pin::new(&mut i).poll(ctx) {
                 Poll::Pending => {
-                    this.state = AsyncIterState::Iterating(i);
-                    core::mem::swap(&mut *self, &mut this);
+                    self.state = AsyncIterState::Iterating(i);
                     return Poll::Pending;
                 }
                 Poll::Ready(res) => {
                     let (reader, opts) = i.take_reader();
-                    this.state = if dynamic_array_iter_has_next::<ZERO_RELATIVE, _>(
+                    state = if dynamic_array_iter_has_next::<ZERO_RELATIVE, S, _>(
                         &mut this.current,
                         &this.size,
                         &mut this.exhausted,
@@ -288,7 +305,7 @@ where
                     } else {
                         AsyncIterState::Done(reader, opts)
                     };
-                    core::mem::swap(&mut *self, &mut this);
+                    self.state = state;
                     return Poll::Ready(Some(res));
                 }
             },
@@ -302,13 +319,12 @@ impl<
     P: Options + Unpin,
     O: Offset + Unpin,
     R: SwapOffsets<O> + PollReader<O> + Unpin,
-    S: Parsed,
+    S: SizedArray,
     I: AsyncParse<O> + Unpin,
     const ZERO_RELATIVE: bool,
 > TakeReader<P, BacktrackReader<O, R>> for AsyncDynamicArrayIter<P, O, R, S, I, ZERO_RELATIVE>
 where
     <I as Parsed>::Output<O>: Unpin,
-    <S as Parsed>::Output<O>: ArraySize + Unpin,
 {
     fn take_reader(self) -> (BacktrackReader<O, R>, P) {
         self.state.take_reader()
@@ -319,10 +335,8 @@ where
 }
 
 #[cfg(feature = "sync_parsing")]
-impl<O: Offset, I: Parse<O> + Unpin, S: Parse<O> + Unpin, const ZERO_RELATIVE: bool> Parse<O>
+impl<O: Offset, I: Parse<O>, S: SizedArray + Parse<O>, const ZERO_RELATIVE: bool> Parse<O>
     for DynamicArray<O, S, I, ZERO_RELATIVE>
-where
-    <S as Parsed>::Output<O>: ArraySize,
 {
     fn parse<T: Reader<O>, P: Options>(
         reader: &mut T,
@@ -330,10 +344,14 @@ where
     ) -> Result<<Self as Parsed>::Output<O>, ParseError> {
         let size = S::parse(reader, &options)?;
         let offset = reader.offset();
-        let mut current = <<S as Parsed>::Output<O>>::ZERO;
+        let mut current = <<S as SizedArray>::Size>::ZERO;
         let mut exhausted = false;
 
-        while dynamic_array_iter_has_next::<ZERO_RELATIVE, _>(&mut current, &size, &mut exhausted) {
+        while dynamic_array_iter_has_next::<ZERO_RELATIVE, S, _>(
+            &mut current,
+            &size,
+            &mut exhausted,
+        ) {
             let _ = I::parse(reader, &options)?;
         }
 
@@ -350,11 +368,11 @@ pub enum DynamicArrayParse<
     P: Options + Unpin,
     O: Offset + Unpin,
     R: PollReader<O> + Unpin,
-    S: AsyncParse<O>,
+    S: SizedArray + AsyncParse<O>,
     I: AsyncParse<O>,
     const ZERO_RELATIVE: bool,
 > where
-    <S as Parsed>::Output<O>: ArraySize + Unpin,
+    <S as Parsed>::Output<O>: Unpin,
     <I as Parsed>::Output<O>: Unpin,
 {
     Waiting(<S as AsyncParse<O>>::Fut<P, R>),
@@ -362,7 +380,7 @@ pub enum DynamicArrayParse<
         offset: O,
         exhausted: bool,
         len: <S as Parsed>::Output<O>,
-        idx: <S as Parsed>::Output<O>,
+        idx: <S as SizedArray>::Size,
         fut: <I as AsyncParse<O>>::Fut<P, R>,
     },
     Done(R, P),
@@ -374,12 +392,13 @@ impl<
     P: Options + Unpin,
     O: Offset + Unpin,
     R: PollReader<O> + Unpin,
-    S: AsyncParse<O> + Unpin,
+    S: SizedArray + AsyncParse<O> + Unpin,
     I: AsyncParse<O> + Unpin,
     const ZERO_RELATIVE: bool,
 > Future for DynamicArrayParse<P, O, R, S, I, ZERO_RELATIVE>
 where
-    <S as Parsed>::Output<O>: ArraySize + Unpin,
+    <S as SizedArray>::Size: Unpin,
+    <S as Parsed>::Output<O>: Unpin,
     <I as Parsed>::Output<O>: Unpin,
 {
     type Output = Result<DynamicArray<O, S, I, ZERO_RELATIVE>, ParseError>;
@@ -408,10 +427,10 @@ where
                                 return Poll::Ready(Err(e));
                             }
                         };
-                        let mut idx = <<S as Parsed>::Output<O>>::ZERO;
+                        let mut idx = <<S as SizedArray>::Size>::ZERO;
                         let mut exhausted = false;
 
-                        if dynamic_array_iter_has_next::<ZERO_RELATIVE, _>(
+                        if dynamic_array_iter_has_next::<ZERO_RELATIVE, S, _>(
                             &mut idx,
                             &len,
                             &mut exhausted,
@@ -456,7 +475,7 @@ where
                             return Poll::Ready(Err(e));
                         }
 
-                        let has_next = dynamic_array_iter_has_next::<ZERO_RELATIVE, _>(
+                        let has_next = dynamic_array_iter_has_next::<ZERO_RELATIVE, S, _>(
                             &mut idx,
                             &len,
                             &mut exhausted,
@@ -491,12 +510,12 @@ impl<
     P: Options + Unpin,
     O: Offset + Unpin,
     R: PollReader<O> + Unpin,
-    S: AsyncParse<O>,
+    S: SizedArray + AsyncParse<O>,
     I: AsyncParse<O>,
     const ZERO_RELATIVE: bool,
 > TakeReader<P, R> for DynamicArrayParse<P, O, R, S, I, ZERO_RELATIVE>
 where
-    <S as Parsed>::Output<O>: ArraySize + Unpin,
+    <S as Parsed>::Output<O>: Unpin,
     <I as Parsed>::Output<O>: Unpin,
 {
     impl_take_reader! {}
@@ -513,13 +532,14 @@ where
 #[cfg(feature = "async_parsing")]
 impl<
     O: Offset + Unpin,
-    S: AsyncParse<O> + Unpin,
+    S: SizedArray + AsyncParse<O> + Unpin,
     I: AsyncParse<O> + Unpin,
     const ZERO_RELATIVE: bool,
 > AsyncParse<O> for DynamicArray<O, S, I, ZERO_RELATIVE>
 where
-    <S as Parsed>::Output<O>: ArraySize + Unpin,
     <I as Parsed>::Output<O>: Unpin,
+    <S as SizedArray>::Size: Unpin,
+    <S as Parsed>::Output<O>: Unpin,
 {
     type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> =
         DynamicArrayParse<P, O, R, S, I, ZERO_RELATIVE>;

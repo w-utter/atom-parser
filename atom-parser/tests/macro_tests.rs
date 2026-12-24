@@ -231,3 +231,42 @@ fn zigzag() {
         assert_eq!(zigzag, ZigZagEncoded { v1: -150, v2: 2753 });
     }
 }
+
+#[cfg(all(feature = "alloc", feature = "provided_readers"))]
+#[test]
+fn dynamic_array() {
+    make_atom! {
+        #[derive(Debug)]
+        struct NonzeroDynamicArray {
+            #[dynamic_array(size_type = core::num::NonZero<u8>, zero_relative = false)]
+            items: u16,
+        }
+
+        #[derive(Debug)]
+        struct DynamicArray {
+            #[dynamic_array(size_type = u8, zero_relative = false)]
+            items: u16,
+        }
+    }
+
+    #[cfg(feature = "sync_parsing")]
+    {
+        use atom_parser::Parse;
+
+        let bytes = vec![0x01, 0x00, 0x02, 0x00, 0x01];
+        let mut r1 = atom_parser::InMemoryReader::from_bytes(&bytes);
+        let mut r2 = atom_parser::InMemoryReader::from_bytes(&bytes);
+        let opts = atom_parser::ParseOptions::default();
+        let nonzero = NonzeroDynamicArray::parse(&mut r1, &opts).unwrap();
+        let zeroable = DynamicArray::parse(&mut r2, &opts).unwrap();
+        let nonzero = nonzero
+            .items(&mut r1, &opts)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let zeroable = zeroable
+            .items(&mut r2, &opts)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(nonzero, zeroable);
+    }
+}
