@@ -109,6 +109,16 @@ mod in_memory {
             Ok(())
         }
 
+        fn try_peek<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
+            &mut self,
+            f: F,
+        ) -> Result<U, IoError> {
+            self.bytes.bytes()[self.offset..]
+                .first_chunk()
+                .map(f)
+                .ok_or(IoError::UnexpectedEndOfData)?
+        }
+
         fn seek(&mut self, amt: usize) -> Result<(), IoError> {
             let remaining = Readable::remaining_size(self);
             if amt > remaining {
@@ -230,6 +240,19 @@ mod in_memory {
             self.offset += buf.len();
 
             core::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
+            self: core::pin::Pin<&mut Self>,
+            _: &mut core::task::Context<'_>,
+            f: F,
+        ) -> core::task::Poll<Result<R2, IoError>> {
+            core::task::Poll::Ready(
+                self.bytes.bytes()[self.offset..]
+                    .first_chunk()
+                    .map(f)
+                    .ok_or(IoError::UnexpectedEndOfData)?,
+            )
         }
 
         fn poll_read_until<
@@ -517,6 +540,39 @@ mod file_backed {
                 }
             }
             Ok(())
+        }
+
+        fn try_peek<F2: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
+            &mut self,
+            f: F2,
+        ) -> Result<U, IoError> {
+            let remaining = Readable::remaining_size(self);
+            if remaining < M as u64 {
+                return Err(IoError::UnexpectedEndOfData);
+            }
+
+            assert!(
+                M <= N,
+                "peeking than N bytes read at a time is unsupported at the moment"
+            );
+
+            match self.buffer_offset.as_mut() {
+                // in cache
+                Some(offset) if N.checked_sub(*offset).unwrap_or_default() > M => {
+                    f(self.buffer[*offset..].first_chunk().unwrap())
+                }
+                _ => {
+                    if let Some(offset) = core::mem::replace(&mut self.buffer_offset, Some(0)) {
+                        self.file_offset += offset as u64;
+                    }
+                    let read_buf = &mut self.buffer[..core::cmp::min(remaining as usize, N)];
+                    let fd = self.fd.borrow();
+                    use std::os::unix::fs::FileExt;
+                    fd.read_exact_at(read_buf, self.file_offset)?;
+
+                    f(self.buffer.first_chunk().unwrap())
+                }
+            }
         }
 
         fn read_until<
@@ -949,6 +1005,76 @@ mod file_backed {
                 }
             }
             core::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
+            mut self: core::pin::Pin<&mut Self>,
+            cx: &mut core::task::Context<'_>,
+            f: F,
+        ) -> core::task::Poll<Result<R2, IoError>> {
+            if self.io_task.is_some() {
+                if self
+                    .tasks_finished
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    & Self::IO_TASK
+                    == 0
+                {
+                    return core::task::Poll::Pending;
+                }
+                // clear finished bit
+                self.tasks_finished
+                    .fetch_and(!Self::IO_TASK, std::sync::atomic::Ordering::SeqCst);
+
+                let handle = core::mem::take(&mut self.io_task).unwrap();
+                let bytes = handle.join().unwrap();
+                match bytes {
+                    Ok(bytes) => {
+                        self.buffer = bytes;
+                        return core::task::Poll::Ready(f(self.buffer.first_chunk().unwrap()));
+                    }
+                    Err(e) => {
+                        return core::task::Poll::Ready(Err(e));
+                    }
+                }
+            }
+
+            let remaining = Readable::remaining_size(&*self);
+            if remaining < M as u64 {
+                return core::task::Poll::Ready(Err(IoError::UnexpectedEndOfData));
+            }
+
+            assert!(
+                M <= N,
+                "more than N bytes peek at a time is unsupported at the moment"
+            );
+
+            match self.buffer_offset.as_ref() {
+                // in cache
+                Some(offset) if N.checked_sub(*offset).unwrap_or_default() > M => {
+                    return core::task::Poll::Ready(f(self.buffer[*offset..].first_chunk().unwrap()));
+                }
+                _ => {
+                    if let Some(offset) = core::mem::replace(&mut self.buffer_offset, Some(0)) {
+                        self.file_offset += offset as u64;
+                    }
+
+                    let file_offset = self.file_offset;
+                    let fd = self.fd.clone();
+                    let waker = cx.waker().clone();
+                    let tasks_finished = self.tasks_finished.clone();
+                    self.io_task = Some(std::thread::spawn(move || {
+                        let mut bytes = [0; N];
+                        let read_buf = &mut bytes[..core::cmp::min(remaining as usize, N)];
+
+                        use std::os::unix::fs::FileExt;
+                        fd.read_exact_at(read_buf, file_offset)?;
+                        tasks_finished.fetch_or(Self::IO_TASK, std::sync::atomic::Ordering::SeqCst);
+                        waker.wake_by_ref();
+                        Ok(bytes)
+                    }));
+                    return core::task::Poll::Pending;
+                }
+            }
         }
 
         fn poll_read_until<

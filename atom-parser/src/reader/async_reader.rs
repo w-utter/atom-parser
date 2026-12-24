@@ -14,6 +14,20 @@ pub trait PollReader<O: Offset>: super::Readable<O> {
         buf: &mut [u8],
     ) -> Poll<Result<(), IoError>>;
 
+    fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        f: F,
+    ) -> Poll<Result<R2, IoError>>;
+
+    fn poll_peek<F: FnOnce(&[u8; M]) -> R2, R2, const M: usize>(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        f: F,
+    ) -> Poll<Result<R2, IoError>> {
+        self.poll_try_peek(cx, |bytes| Ok(f(bytes)))
+    }
+
     fn poll_read_until<F: FnMut(&[u8; M]) -> bool, const M: usize, const ADVANCE_AFTER_PRED: bool>(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -219,6 +233,14 @@ impl<'a, O: Offset, R: Unpin + PollReader<O>> PollReader<O> for &'a mut R {
         Pin::new(&mut **self).poll_read(cx, buf)
     }
 
+    fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        f: F,
+    ) -> Poll<Result<R2, IoError>> {
+        Pin::new(&mut **self).poll_try_peek(cx, f)
+    }
+
     fn poll_read_until<
         F: FnMut(&[u8; M]) -> bool,
         const M: usize,
@@ -304,6 +326,12 @@ pub trait AsyncReader<O: Offset>: PollReader<O> + Unpin + Sized {
     fn async_read<'a>(&'a mut self, bytes: &'a mut [u8]) -> AsyncRead<'a, &'a Self> {
         AsyncRead::read(self, bytes)
     }
+    fn async_peek<'a, F: FnMut(&[u8; M]) -> R2, const M: usize, R2>(&'a mut self, f: F) -> AsyncPeek<O, &'a mut Self, F, M> {
+        AsyncPeek::peek(self, f)
+    }
+    fn async_try_peek<'a, F: FnMut(&[u8; M]) -> Result<R2, IoError>, const M: usize, R2>(&'a mut self, f: F) -> AsyncTryPeek<O, &'a mut Self, F, M> {
+        AsyncTryPeek::try_peek(self, f)
+    }
     fn async_seek(&mut self, amt: O) -> AsyncSeek<O, &mut Self> {
         AsyncSeek::seek(self, amt)
     }
@@ -383,6 +411,63 @@ impl<'a, R> AsyncRead<'a, R> {
             buf,
             _pin: PhantomPinned,
         }
+    }
+}
+
+#[pin_project]
+pub struct AsyncPeek<O, R, F, const M: usize> {
+    reader: R,
+    f: F,
+    #[pin]
+    _pin: PhantomPinned,
+    _pd: core::marker::PhantomData<O>,
+}
+
+impl<O, R, F, const M: usize> AsyncPeek<O, R, F, M> {
+    pub fn peek(reader: R, f: F) -> Self {
+        Self {
+            reader,
+            f,
+            _pin: PhantomPinned,
+            _pd: core::marker::PhantomData,
+        }
+    }
+}
+
+impl <const M: usize, O: Offset, R: PollReader<O> + Unpin, F: FnMut(&[u8; M]) -> R2, R2> Future for AsyncPeek<O, R, F, M> {
+    type Output = Result<R2, IoError>;
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.project();
+        Pin::new(this.reader).poll_peek(cx, this.f)
+    }
+}
+
+
+#[pin_project]
+pub struct AsyncTryPeek<O, R, F, const M: usize> {
+    reader: R,
+    f: F,
+    #[pin]
+    _pin: PhantomPinned,
+    _pd: core::marker::PhantomData<O>,
+}
+
+impl<O, R, F, const M: usize> AsyncTryPeek<O, R, F, M> {
+    pub fn try_peek(reader: R, f: F) -> Self {
+        Self {
+            reader,
+            f,
+            _pin: PhantomPinned,
+            _pd: core::marker::PhantomData,
+        }
+    }
+}
+
+impl <const M: usize, O: Offset, R: PollReader<O> + Unpin, F: FnMut(&[u8; M]) -> Result<R2, IoError>, R2> Future for AsyncTryPeek<O, R, F, M> {
+    type Output = Result<R2, IoError>;
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.project();
+        Pin::new(this.reader).poll_try_peek(cx, this.f)
     }
 }
 

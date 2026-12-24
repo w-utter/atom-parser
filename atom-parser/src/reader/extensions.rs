@@ -55,6 +55,13 @@ mod backtrack_reader {
             self.reader.read(bytes)
         }
 
+        fn try_peek<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
+            &mut self,
+            f: F,
+        ) -> Result<U, IoError> {
+            self.reader.try_peek(f)
+        }
+
         fn seek(&mut self, amt: O) -> Result<(), IoError> {
             self.reader.seek(amt)
         }
@@ -126,6 +133,14 @@ mod backtrack_reader {
             buf: &mut [u8],
         ) -> Poll<Result<(), IoError>> {
             Pin::new(&mut self.reader).poll_read(cx, buf)
+        }
+
+        fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            f: F,
+        ) -> Poll<Result<R2, IoError>> {
+            Pin::new(&mut self.reader).poll_try_peek(cx, f)
         }
 
         fn poll_read_until<
@@ -267,6 +282,13 @@ mod trailing_reader {
             Ok(())
         }
 
+        fn try_peek<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
+            &mut self,
+            f: F,
+        ) -> Result<U, IoError> {
+            self.reader.try_peek(f)
+        }
+
         fn seek(&mut self, amt: O) -> Result<(), IoError> {
             if amt > self.remaining_size() {
                 return Err(IoError::UnexpectedEndOfData);
@@ -379,6 +401,24 @@ mod trailing_reader {
             }
 
             Pin::new(&mut self.reader).poll_read(cx, buf)
+        }
+
+        fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            f: F,
+        ) -> Poll<Result<R2, IoError>> {
+            let res: Result<O, _> = M.try_into();
+            match res {
+                Ok(len) if len > self.remaining_size() => {
+                    return Poll::Ready(Err(IoError::UnexpectedEndOfData));
+                }
+                Err(_) => {
+                    return Poll::Ready(Err(IoError::Io(core::io::ErrorKind::FileTooLarge.into())));
+                }
+                _ => (),
+            }
+            Pin::new(&mut self.reader).poll_try_peek(cx, f)
         }
 
         fn poll_read_until<
@@ -554,6 +594,13 @@ mod error_detection_reader {
             self.reader.read_with_hash(bytes, &mut self.hasher)
         }
 
+        fn try_peek<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
+            &mut self,
+            f: F,
+        ) -> Result<U, IoError> {
+            self.reader.try_peek(f)
+        }
+
         fn seek(&mut self, amt: O) -> Result<(), IoError> {
             self.reader.seek_with_hash(amt, &mut self.hasher)
         }
@@ -627,6 +674,14 @@ mod error_detection_reader {
             let Self { reader, hasher } = &mut *self;
             let mut hasher = hasher;
             Pin::new(reader).poll_read_with_hash(cx, buf, &mut hasher)
+        }
+
+        fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            f: F,
+        ) -> Poll<Result<R2, IoError>> {
+            Pin::new(&mut self.reader).poll_try_peek(cx, f)
         }
 
         fn poll_read_until<

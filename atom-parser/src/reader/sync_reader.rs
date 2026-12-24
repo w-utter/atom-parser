@@ -2,6 +2,14 @@ use crate::{IoError, Offset};
 
 pub trait Reader<O: Offset>: super::Readable<O> {
     fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError>;
+
+    fn try_peek<F: FnOnce(&[u8; M]) -> Result<R, IoError>, R, const M: usize>(
+        &mut self,
+        f: F,
+    ) -> Result<R, IoError>;
+    fn peek<F: FnOnce(&[u8; M]) -> R, R, const M: usize>(&mut self, f: F) -> Result<R, IoError> {
+        self.try_peek(|bytes| Ok(f(bytes)))
+    }
     // reads a cstr and returns its length (not including nul)
     // and advances the cursor after the string
     fn read_cstr(&mut self) -> Result<O, IoError> {
@@ -94,6 +102,13 @@ pub trait Reader<O: Offset>: super::Readable<O> {
 impl<'a, O: Offset, R: Reader<O>> Reader<O> for &'a mut R {
     fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
         R::read(self, bytes)
+    }
+
+    fn try_peek<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
+        &mut self,
+        f: F,
+    ) -> Result<U, IoError> {
+        R::try_peek(self, f)
     }
 
     fn seek(&mut self, amt: O) -> Result<(), IoError> {
