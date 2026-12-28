@@ -144,6 +144,9 @@ pub use atom_parser_derive::make_atom;
 #[cfg(feature = "async_parsing")]
 pub use futures_core::Stream as AsyncIterator;
 
+pub mod bytes;
+pub use bytes::Bytes;
+
 /// offset + Size
 #[derive(Debug, Clone, Copy)]
 pub struct Extent<O, S> {
