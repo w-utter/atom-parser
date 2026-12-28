@@ -157,3 +157,95 @@ impl<'a, O: Offset, R: Reader<O>> Reader<O> for &'a mut R {
         R::read_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(self, f, hasher)
     }
 }
+
+pub trait BackwardsReader<O: Offset>: Reader<O> {
+    fn read_back(&mut self, bytes: &mut [u8]) -> Result<(), IoError>;
+
+    fn try_peek_back<F: FnOnce(&[u8; M]) -> Result<R, IoError>, R, const M: usize>(
+        &mut self,
+        f: F,
+    ) -> Result<R, IoError>;
+
+    fn read_back_until<F: FnMut(&[u8; M]) -> bool, const M: usize, const ADVANCE_AFTER_PRED: bool>(
+        &mut self,
+        f: F,
+    ) -> Result<O, IoError>;
+    fn read_back_until_with_hash<
+        F: FnMut(&[u8; M]) -> bool,
+        const M: usize,
+        H: crate::Hasher,
+        const ADVANCE_AFTER_PRED: bool,
+    >(
+        &mut self,
+        f: F,
+        hasher: &mut H,
+    ) -> Result<O, IoError>;
+
+    fn seek_back(&mut self, amt: O) -> Result<(), IoError>;
+
+    fn read_back_with_hash<H: crate::Hasher>(
+        &mut self,
+        bytes: &mut [u8],
+        hasher: &mut H,
+    ) -> Result<(), IoError>;
+    fn seek_back_with_hash<H: crate::Hasher>(
+        &mut self,
+        amt: O,
+        hasher: &mut H,
+    ) -> Result<(), IoError>;
+}
+
+impl<'a, O: Offset, R: BackwardsReader<O>> BackwardsReader<O> for &'a mut R {
+    fn read_back(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
+        R::read_back(self, bytes)
+    }
+
+    fn try_peek_back<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
+        &mut self,
+        f: F,
+    ) -> Result<R2, IoError> {
+        R::try_peek_back(self, f)
+    }
+
+    fn read_back_until<
+        F: FnMut(&[u8; M]) -> bool,
+        const M: usize,
+        const ADVANCE_AFTER_PRED: bool,
+    >(
+        &mut self,
+        f: F,
+    ) -> Result<O, IoError> {
+        R::read_back_until::<_, _, ADVANCE_AFTER_PRED>(self, f)
+    }
+    fn read_back_until_with_hash<
+        F: FnMut(&[u8; M]) -> bool,
+        const M: usize,
+        H: crate::Hasher,
+        const ADVANCE_AFTER_PRED: bool,
+    >(
+        &mut self,
+        f: F,
+        hasher: &mut H,
+    ) -> Result<O, IoError> {
+        R::read_back_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(self, f, hasher)
+    }
+
+    fn seek_back(&mut self, amt: O) -> Result<(), IoError> {
+        R::seek_back(self, amt)
+    }
+
+    fn read_back_with_hash<H: crate::Hasher>(
+        &mut self,
+        bytes: &mut [u8],
+        hasher: &mut H,
+    ) -> Result<(), IoError> {
+        R::read_back_with_hash(self, bytes, hasher)
+    }
+    fn seek_back_with_hash<H: crate::Hasher>(
+        &mut self,
+        amt: O,
+        hasher: &mut H,
+    ) -> Result<(), IoError> {
+        R::seek_back_with_hash(self, amt, hasher)
+    }
+}

@@ -796,3 +796,227 @@ mod error_detection_reader {
     }
 }
 pub use error_detection_reader::*;
+
+mod backwards_reader {
+    pub use super::*;
+
+    pub struct BackwardReader<R> {
+        reader: R,
+    }
+
+    impl<R> BackwardReader<R> {
+        pub fn new(reader: R) -> Self {
+            Self { reader }
+        }
+    }
+
+    impl<O: Offset, R: Readable<O>> Readable<O> for BackwardReader<R> {
+        fn remaining_size(&self) -> O {
+            self.reader.offset()
+        }
+        fn offset(&self) -> O {
+            self.reader.remaining_size()
+        }
+    }
+
+    impl<O, S: SwapOffsets<O>> SwapOffsets<O> for BackwardReader<S> {
+        fn swap_offsets(&mut self, offset: &mut O) {
+            self.reader.swap_offsets(offset)
+        }
+    }
+
+    #[cfg(feature = "sync_parsing")]
+    use crate::BackwardsReader;
+    #[cfg(feature = "sync_parsing")]
+    impl<O: Offset, R: BackwardsReader<O>> Reader<O> for BackwardReader<R> {
+        fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
+            self.reader.read_back(bytes)
+        }
+
+        fn try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
+            &mut self,
+            f: F,
+        ) -> Result<R2, IoError> {
+            self.reader.try_peek_back(f)
+        }
+
+        fn read_until<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            &mut self,
+            f: F,
+        ) -> Result<O, IoError> {
+            self.reader.read_back_until::<_, _, ADVANCE_AFTER_PRED>(f)
+        }
+
+        fn read_until_with_hash<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            H: crate::Hasher,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            &mut self,
+            f: F,
+            hasher: &mut H,
+        ) -> Result<O, IoError> {
+            self.reader
+                .read_back_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(f, hasher)
+        }
+
+        fn seek(&mut self, amt: O) -> Result<(), IoError> {
+            self.reader.seek_back(amt)
+        }
+
+        fn read_with_hash<H: crate::Hasher>(
+            &mut self,
+            bytes: &mut [u8],
+            hasher: &mut H,
+        ) -> Result<(), IoError> {
+            self.reader.read_back_with_hash(bytes, hasher)
+        }
+
+        fn seek_with_hash<H: crate::Hasher>(
+            &mut self,
+            amt: O,
+            hasher: &mut H,
+        ) -> Result<(), IoError> {
+            self.reader.seek_back_with_hash(amt, hasher)
+        }
+
+        #[cfg(feature = "alloc")]
+        fn read_extent_in<A: alloc::alloc::Allocator>(
+            &self,
+            extent: crate::Extent<O, O>,
+            alloc: A,
+        ) -> Result<alloc::boxed::Box<[u8], A>, crate::ExtentError> {
+            self.reader.read_extent_in(extent, alloc)
+        }
+
+        fn read_extent_with(
+            &self,
+            extent: crate::Extent<O, O>,
+            buf: &mut [u8],
+        ) -> Result<(), IoError> {
+            self.reader.read_extent_with(extent, buf)
+        }
+    }
+
+    #[cfg(feature = "async_parsing")]
+    use crate::BackwardsPollReader;
+    #[cfg(feature = "async_parsing")]
+    impl<O: Offset, R: BackwardsPollReader<O> + Unpin> PollReader<O> for BackwardReader<R> {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut [u8],
+        ) -> Poll<Result<(), IoError>> {
+            Pin::new(&mut self.reader).poll_read_back(cx, buf)
+        }
+
+        fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            f: F,
+        ) -> Poll<Result<R2, IoError>> {
+            Pin::new(&mut self.reader).poll_try_peek_back(cx, f)
+        }
+
+        fn poll_read_until<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            f: F,
+        ) -> Poll<Result<O, IoError>> {
+            Pin::new(&mut self.reader).poll_read_back_until::<_, _, ADVANCE_AFTER_PRED>(cx, f)
+        }
+
+        fn poll_read_until_with_hash<
+            F: FnMut(&[u8; M]) -> bool,
+            const M: usize,
+            H: crate::Hasher,
+            const ADVANCE_AFTER_PRED: bool,
+        >(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            f: F,
+            hasher: &mut H,
+        ) -> Poll<Result<O, IoError>> {
+            Pin::new(&mut self.reader)
+                .poll_read_back_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(cx, f, hasher)
+        }
+
+        fn seek_start(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            amt: O,
+        ) -> Result<(), IoError> {
+            Pin::new(&mut self.reader).seek_back_start(cx, amt)
+        }
+        fn poll_seek_complete(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Result<(), IoError>> {
+            Pin::new(&mut self.reader).poll_seek_back_complete(cx)
+        }
+
+        fn poll_read_with_hash<H: crate::Hasher>(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut [u8],
+            hasher: &mut H,
+        ) -> Poll<Result<(), IoError>> {
+            Pin::new(&mut self.reader).poll_read_back_with_hash(cx, buf, hasher)
+        }
+
+        fn seek_start_with_hash<H: crate::Hasher>(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            amt: O,
+            hasher: &mut H,
+        ) -> Result<(), IoError> {
+            Pin::new(&mut self.reader).seek_back_start_with_hash(cx, amt, hasher)
+        }
+
+        fn poll_seek_complete_with_hash<H: crate::Hasher>(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            hasher: &mut H,
+        ) -> Poll<Result<(), IoError>> {
+            Pin::new(&mut self.reader).poll_seek_back_complete_with_hash(cx, hasher)
+        }
+
+        #[cfg(feature = "alloc")]
+        fn poll_read_extent<A: alloc::alloc::Allocator>(
+            mut self: Pin<&mut Self>,
+            extent: &crate::Extent<O, O>,
+            buf: &mut alloc::vec::Vec<u8, A>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Result<(), crate::ExtentError>> {
+            Pin::new(&mut self.reader).poll_read_extent(extent, buf, cx)
+        }
+
+        fn poll_read_extent_with(
+            mut self: Pin<&mut Self>,
+            extent: &crate::Extent<O, O>,
+            buf: &mut [u8],
+            cx: &mut Context<'_>,
+        ) -> Poll<Result<(), crate::IoError>> {
+            Pin::new(&mut self.reader).poll_read_extent_with(extent, buf, cx)
+        }
+    }
+}
+pub use backwards_reader::*;
+
+impl<O: core::ops::Add<Output = O> + Copy, R: SwapOffsets<O> + Readable<O>>
+    BacktrackReader<O, BackwardReader<R>>
+{
+    pub fn from_end(reader: R) -> Self {
+        let end = reader.offset() + reader.remaining_size();
+        BacktrackReader::new(BackwardReader::new(reader), end)
+    }
+}

@@ -3,7 +3,7 @@ use crate::TryFromArraySize;
 #[cfg(feature = "async_parsing")]
 pub mod async_reader;
 #[cfg(feature = "async_parsing")]
-pub use async_reader::{AsyncReadCstr, AsyncReader, AsyncSeek, PollReader};
+pub use async_reader::{AsyncReadCstr, AsyncReader, AsyncSeek, BackwardsPollReader, PollReader};
 #[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 pub mod extensions;
 #[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
@@ -11,7 +11,7 @@ pub use extensions::{BacktrackReader, ErrorDetectionReader, TrailingReader};
 #[cfg(feature = "sync_parsing")]
 pub mod sync_reader;
 #[cfg(feature = "sync_parsing")]
-pub use sync_reader::Reader;
+pub use sync_reader::{BackwardsReader, Reader};
 #[cfg(feature = "provided_readers")]
 pub mod provided;
 #[cfg(all(feature = "provided_readers", feature = "sync_parsing"))]

@@ -65,12 +65,14 @@ pub use reader::FromBytesAsync;
     any(feature = "sync_parsing", feature = "async_parsing")
 ))]
 pub use reader::InMemoryReader;
-#[cfg(feature = "sync_parsing")]
-pub use reader::Reader;
 #[cfg(feature = "async_parsing")]
-pub use reader::{AsyncReadCstr, AsyncReader, AsyncSeek, PollReader, TakeReader};
+pub use reader::{
+    AsyncReadCstr, AsyncReader, AsyncSeek, BackwardsPollReader, PollReader, TakeReader,
+};
 #[cfg(any(feature = "sync_parsing", feature = "async_parsing"))]
 pub use reader::{BacktrackReader, TrailingReader};
+#[cfg(feature = "sync_parsing")]
+pub use reader::{BackwardsReader, Reader};
 
 pub mod parse_options;
 pub use parse_options::{Endianess, Options, ParseOptions};
