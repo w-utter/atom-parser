@@ -870,7 +870,7 @@ pub trait SmallStringStorage<O: atom_parser::Offset> {
     const MAX_SIZE: usize;
     // FIXME: &mut [u8; Self::SIZE] would be preferred, but is gated behind a const generics flag
     #[cfg(feature = "sync_parsing")]
-    fn read<R: atom_parser::Reader<O>>(
+    fn read<R: atom_parser::RandomAccessReader<O>>(
         &self,
         reader: &mut R,
         buf: &mut [u8],
@@ -878,7 +878,7 @@ pub trait SmallStringStorage<O: atom_parser::Offset> {
 
     #[allow(async_fn_in_trait)]
     #[cfg(feature = "async_parsing")]
-    async fn async_read<R: atom_parser::AsyncReader<O>>(
+    async fn async_read<R: atom_parser::AsyncRandomAccessReader<O>>(
         &self,
         reader: &mut R,
         buf: &mut [u8],
@@ -893,7 +893,7 @@ macro_rules! small_string_storage {
             impl<O: atom_parser::Offset> SmallStringStorage<O> for $name<O> {
                 const MAX_SIZE: usize = $size;
                 #[cfg(feature = "sync_parsing")]
-                fn read<R: atom_parser::Reader<O>>(
+                fn read<R: atom_parser::RandomAccessReader<O>>(
                     &self,
                     reader: &mut R,
                     buf: &mut [u8],
@@ -913,7 +913,7 @@ macro_rules! small_string_storage {
                 }
 
                 #[cfg(feature = "async_parsing")]
-                async fn async_read<R: atom_parser::AsyncReader<O>>(
+                async fn async_read<R: atom_parser::AsyncRandomAccessReader<O>>(
                     &self,
                     reader: &mut R,
                     buf: &mut [u8],

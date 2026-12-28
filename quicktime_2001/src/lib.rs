@@ -3259,7 +3259,7 @@ fn ftyp() {
 
                             let frame_data = movie_data.from_offset_32(offset).unwrap();
 
-                            use atom_parser::Reader;
+                            use atom_parser::RandomAccessReader;
                             let _bytes = reader.read_bytes(frame_data).unwrap();
                             // TODO: send this off to whatever decoder/frame buffer depending on the
                             // codec specified in the sample description
@@ -3297,7 +3297,7 @@ fn ftyp() {
 
                             let frame_data = movie_data.from_offset_32(offset).unwrap();
 
-                            use atom_parser::Reader;
+                            use atom_parser::RandomAccessReader;
                             let _bytes = reader.read_bytes(frame_data).unwrap();
                             // TODO: send this off to whatever decoder/frame buffer depending on the
                             // codec specified in the sample description
@@ -4003,7 +4003,7 @@ async fn ftyp_async() {
 
                             let frame_data = movie_data.from_offset_32(offset).unwrap();
 
-                            use atom_parser::AsyncReader;
+                            use atom_parser::AsyncRandomAccessReader;
                             let _bytes = reader.async_read_bytes(frame_data).await.unwrap();
                             // TODO: send this off to whatever decoder/frame buffer depending on the
                             // codec specified in the sample description
@@ -4042,7 +4042,7 @@ async fn ftyp_async() {
 
                             let frame_data = movie_data.from_offset_32(offset).unwrap();
 
-                            use atom_parser::AsyncReader;
+                            use atom_parser::AsyncRandomAccessReader;
                             let _bytes = reader.async_read_bytes(frame_data).await.unwrap();
                             // TODO: send this off to whatever decoder/frame buffer depending on the
                             // codec specified in the sample description

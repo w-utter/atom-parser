@@ -46,7 +46,9 @@ pub trait Reader<O: Offset>: super::Readable<O> {
     fn seek_remaining(&mut self) -> Result<(), IoError> {
         self.seek(self.remaining_size())
     }
+}
 
+pub trait RandomAccessReader<O: Offset> {
     #[cfg(feature = "alloc")]
     fn read_extent_in<A: alloc::alloc::Allocator>(
         &self,
@@ -99,6 +101,21 @@ pub trait Reader<O: Offset>: super::Readable<O> {
     }
 }
 
+impl<'a, O: Offset, R: RandomAccessReader<O>> RandomAccessReader<O> for &'a mut R {
+    #[cfg(feature = "alloc")]
+    fn read_extent_in<A: alloc::alloc::Allocator>(
+        &self,
+        extent: crate::Extent<O, O>,
+        alloc: A,
+    ) -> Result<alloc::boxed::Box<[u8], A>, crate::ExtentError> {
+        R::read_extent_in(self, extent, alloc)
+    }
+
+    fn read_extent_with(&self, extent: crate::Extent<O, O>, buf: &mut [u8]) -> Result<(), IoError> {
+        R::read_extent_with(self, extent, buf)
+    }
+}
+
 impl<'a, O: Offset, R: Reader<O>> Reader<O> for &'a mut R {
     fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
         R::read(self, bytes)
@@ -113,19 +130,6 @@ impl<'a, O: Offset, R: Reader<O>> Reader<O> for &'a mut R {
 
     fn seek(&mut self, amt: O) -> Result<(), IoError> {
         R::seek(self, amt)
-    }
-
-    #[cfg(feature = "alloc")]
-    fn read_extent_in<A: alloc::alloc::Allocator>(
-        &self,
-        extent: crate::Extent<O, O>,
-        alloc: A,
-    ) -> Result<alloc::boxed::Box<[u8], A>, crate::ExtentError> {
-        R::read_extent_in(self, extent, alloc)
-    }
-
-    fn read_extent_with(&self, extent: crate::Extent<O, O>, buf: &mut [u8]) -> Result<(), IoError> {
-        R::read_extent_with(self, extent, buf)
     }
 
     fn read_with_hash<H: crate::Hasher>(

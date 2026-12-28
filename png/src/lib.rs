@@ -695,7 +695,7 @@ fn png() {
         ..Default::default()
     };
 
-    use atom_parser::{Parse, Readable, Reader};
+    use atom_parser::{Parse, RandomAccessReader, Readable};
 
     let file = PngFile::parse(&mut r, &opts).unwrap();
 
@@ -875,7 +875,7 @@ async fn png_async() {
         ..Default::default()
     };
 
-    use atom_parser::{AsyncParse, AsyncReader, Readable};
+    use atom_parser::{AsyncParse, AsyncRandomAccessReader, Readable};
 
     let file = PngFile::parse_async(&mut r, &opts).await.unwrap();
 

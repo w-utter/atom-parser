@@ -1,8 +1,8 @@
-#[cfg(feature = "async_parsing")]
-use crate::PollReader;
-#[cfg(feature = "sync_parsing")]
-use crate::Reader;
 use crate::{CombinedHasher, IoError, Offset, Readable, SwapOffsets};
+#[cfg(feature = "async_parsing")]
+use crate::{PollReader, RandomAccessPollReader};
+#[cfg(feature = "sync_parsing")]
+use crate::{RandomAccessReader, Reader};
 
 #[cfg(feature = "async_parsing")]
 use core::pin::Pin;
@@ -66,23 +66,6 @@ mod backtrack_reader {
             self.reader.seek(amt)
         }
 
-        #[cfg(feature = "alloc")]
-        fn read_extent_in<A: alloc::alloc::Allocator>(
-            &self,
-            extent: crate::Extent<O, O>,
-            alloc: A,
-        ) -> Result<alloc::boxed::Box<[u8], A>, crate::ExtentError> {
-            self.reader.read_extent_in(extent, alloc)
-        }
-
-        fn read_extent_with(
-            &self,
-            extent: crate::Extent<O, O>,
-            buf: &mut [u8],
-        ) -> Result<(), IoError> {
-            self.reader.read_extent_with(extent, buf)
-        }
-
         fn read_with_hash<H: crate::Hasher>(
             &mut self,
             bytes: &mut [u8],
@@ -120,6 +103,28 @@ mod backtrack_reader {
         ) -> Result<O, IoError> {
             self.reader
                 .read_until_with_hash::<_, _, _, ADVANCE_AFTER_PRED>(f, hasher)
+        }
+    }
+
+    #[cfg(feature = "sync_parsing")]
+    impl<O: Offset, R: RandomAccessReader<O> + SwapOffsets<O>> RandomAccessReader<O>
+        for BacktrackReader<O, R>
+    {
+        #[cfg(feature = "alloc")]
+        fn read_extent_in<A: alloc::alloc::Allocator>(
+            &self,
+            extent: crate::Extent<O, O>,
+            alloc: A,
+        ) -> Result<alloc::boxed::Box<[u8], A>, crate::ExtentError> {
+            self.reader.read_extent_in(extent, alloc)
+        }
+
+        fn read_extent_with(
+            &self,
+            extent: crate::Extent<O, O>,
+            buf: &mut [u8],
+        ) -> Result<(), IoError> {
+            self.reader.read_extent_with(extent, buf)
         }
     }
 
@@ -208,7 +213,12 @@ mod backtrack_reader {
         ) -> Poll<Result<(), IoError>> {
             Pin::new(&mut self.reader).poll_seek_complete_with_hash(cx, hasher)
         }
+    }
 
+    #[cfg(feature = "async_parsing")]
+    impl<O: Offset + Unpin, R: RandomAccessPollReader<O> + SwapOffsets<O> + Unpin>
+        RandomAccessPollReader<O> for BacktrackReader<O, R>
+    {
         #[cfg(feature = "alloc")]
         fn poll_read_extent<A: alloc::alloc::Allocator>(
             mut self: Pin<&mut Self>,
@@ -297,23 +307,6 @@ mod trailing_reader {
             Ok(())
         }
 
-        #[cfg(feature = "alloc")]
-        fn read_extent_in<A: alloc::alloc::Allocator>(
-            &self,
-            extent: crate::Extent<O, O>,
-            alloc: A,
-        ) -> Result<alloc::boxed::Box<[u8], A>, crate::ExtentError> {
-            self.reader.read_extent_in(extent, alloc)
-        }
-
-        fn read_extent_with(
-            &self,
-            extent: crate::Extent<O, O>,
-            buf: &mut [u8],
-        ) -> Result<(), IoError> {
-            self.reader.read_extent_with(extent, buf)
-        }
-
         fn read_with_hash<H: crate::Hasher>(
             &mut self,
             bytes: &mut [u8],
@@ -379,6 +372,26 @@ mod trailing_reader {
                 return Err(IoError::UnexpectedEndOfData);
             }
             Ok(len)
+        }
+    }
+
+    #[cfg(feature = "sync_parsing")]
+    impl<O: Offset, R: RandomAccessReader<O>> RandomAccessReader<O> for TrailingReader<O, R> {
+        #[cfg(feature = "alloc")]
+        fn read_extent_in<A: alloc::alloc::Allocator>(
+            &self,
+            extent: crate::Extent<O, O>,
+            alloc: A,
+        ) -> Result<alloc::boxed::Box<[u8], A>, crate::ExtentError> {
+            self.reader.read_extent_in(extent, alloc)
+        }
+
+        fn read_extent_with(
+            &self,
+            extent: crate::Extent<O, O>,
+            buf: &mut [u8],
+        ) -> Result<(), IoError> {
+            self.reader.read_extent_with(extent, buf)
         }
     }
 
@@ -525,7 +538,12 @@ mod trailing_reader {
         ) -> Poll<Result<(), IoError>> {
             Pin::new(&mut self.reader).poll_seek_complete_with_hash(cx, hasher)
         }
+    }
 
+    #[cfg(feature = "async_parsing")]
+    impl<O: Offset + Unpin, R: RandomAccessPollReader<O> + Unpin> RandomAccessPollReader<O>
+        for TrailingReader<O, R>
+    {
         #[cfg(feature = "alloc")]
         fn poll_read_extent<A: alloc::alloc::Allocator>(
             mut self: Pin<&mut Self>,
@@ -603,19 +621,6 @@ mod error_detection_reader {
 
         fn seek(&mut self, amt: O) -> Result<(), IoError> {
             self.reader.seek_with_hash(amt, &mut self.hasher)
-        }
-
-        #[cfg(feature = "alloc")]
-        fn read_extent_in<A: alloc::alloc::Allocator>(
-            &self,
-            _: crate::Extent<O, O>,
-            _: A,
-        ) -> Result<alloc::boxed::Box<[u8], A>, crate::ExtentError> {
-            panic!("cannot use read_extent_in with ErrorDetectionReader")
-        }
-
-        fn read_extent_with(&self, _: crate::Extent<O, O>, _: &mut [u8]) -> Result<(), IoError> {
-            panic!("cannot use read_extent_with with ErrorDetectionReader")
         }
 
         fn read_with_hash<H2: crate::Hasher>(
@@ -774,25 +779,6 @@ mod error_detection_reader {
             let mut combined = CombinedHasher::combine_hashes(&mut hasher, hash);
             Pin::new(reader).poll_seek_complete_with_hash(cx, &mut combined)
         }
-
-        #[cfg(feature = "alloc")]
-        fn poll_read_extent<A: alloc::alloc::Allocator>(
-            self: Pin<&mut Self>,
-            _: &crate::Extent<O, O>,
-            _: &mut alloc::vec::Vec<u8, A>,
-            _: &mut Context<'_>,
-        ) -> Poll<Result<(), crate::ExtentError>> {
-            panic!("cannot use poll_read_extent with ErrorDetectionReader")
-        }
-
-        fn poll_read_extent_with(
-            self: Pin<&mut Self>,
-            _: &crate::Extent<O, O>,
-            _: &mut [u8],
-            _: &mut Context<'_>,
-        ) -> Poll<Result<(), crate::IoError>> {
-            panic!("cannot use poll_read_extent_with with ErrorDetectionReader")
-        }
     }
 }
 pub use error_detection_reader::*;
@@ -884,7 +870,10 @@ mod backwards_reader {
         ) -> Result<(), IoError> {
             self.reader.seek_back_with_hash(amt, hasher)
         }
+    }
 
+    #[cfg(feature = "sync_parsing")]
+    impl<O: Offset, R: RandomAccessReader<O>> RandomAccessReader<O> for BackwardReader<R> {
         #[cfg(feature = "alloc")]
         fn read_extent_in<A: alloc::alloc::Allocator>(
             &self,
@@ -989,7 +978,12 @@ mod backwards_reader {
         ) -> Poll<Result<(), IoError>> {
             Pin::new(&mut self.reader).poll_seek_back_complete_with_hash(cx, hasher)
         }
+    }
 
+    #[cfg(feature = "async_parsing")]
+    impl<O: Offset, R: RandomAccessPollReader<O> + Unpin> RandomAccessPollReader<O>
+        for BackwardReader<R>
+    {
         #[cfg(feature = "alloc")]
         fn poll_read_extent<A: alloc::alloc::Allocator>(
             mut self: Pin<&mut Self>,

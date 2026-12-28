@@ -78,7 +78,9 @@ pub trait PollReader<O: Offset>: super::Readable<O> {
         cx: &mut Context<'_>,
         hasher: &mut H,
     ) -> Poll<Result<(), IoError>>;
+}
 
+pub trait RandomAccessPollReader<O: Offset>: Sized {
     #[cfg(feature = "alloc")]
     fn poll_read_extent<A: alloc::alloc::Allocator>(
         self: Pin<&mut Self>,
@@ -96,15 +98,15 @@ pub trait PollReader<O: Offset>: super::Readable<O> {
 }
 
 #[cfg(feature = "alloc")]
-pub struct ReadingExtent<O: Offset, R: PollReader<O>, A: alloc::alloc::Allocator> {
+pub struct ReadingExtent<O: Offset, R: RandomAccessPollReader<O>, A: alloc::alloc::Allocator> {
     pub reader: R,
     pub extent: crate::Extent<O, O>,
     pub buffer: alloc::vec::Vec<u8, A>,
 }
 
 #[cfg(feature = "alloc")]
-impl<O: Offset + Unpin, R: PollReader<O> + Unpin, A: alloc::alloc::Allocator + Unpin> Future
-    for ReadingExtent<O, R, A>
+impl<O: Offset + Unpin, R: RandomAccessPollReader<O> + Unpin, A: alloc::alloc::Allocator + Unpin>
+    Future for ReadingExtent<O, R, A>
 {
     type Output = Result<(), crate::ExtentError>;
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
@@ -153,7 +155,7 @@ impl<
 #[cfg(feature = "alloc")]
 pub enum AsyncReadExtent<
     O: Offset,
-    R: PollReader<O>,
+    R: RandomAccessPollReader<O>,
     A: alloc::alloc::Allocator,
     S1: TryInto<O>,
     S2: TryInto<O>,
@@ -170,7 +172,7 @@ pub enum AsyncReadExtent<
 #[cfg(feature = "alloc")]
 impl<
     O: Offset + Unpin,
-    R: PollReader<O> + Unpin,
+    R: RandomAccessPollReader<O> + Unpin,
     A: alloc::alloc::Allocator + Unpin,
     S1: TryInto<O> + Unpin,
     S2: TryInto<O> + TryInto<usize> + Copy + Unpin,
@@ -278,25 +280,6 @@ impl<'a, O: Offset, R: Unpin + PollReader<O>> PollReader<O> for &'a mut R {
         Pin::new(&mut **self).poll_seek_complete(cx)
     }
 
-    #[cfg(feature = "alloc")]
-    fn poll_read_extent<A: alloc::alloc::Allocator>(
-        mut self: Pin<&mut Self>,
-        extent: &crate::Extent<O, O>,
-        buf: &mut alloc::vec::Vec<u8, A>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Result<(), crate::ExtentError>> {
-        Pin::new(&mut **self).poll_read_extent(extent, buf, cx)
-    }
-
-    fn poll_read_extent_with(
-        mut self: Pin<&mut Self>,
-        extent: &crate::Extent<O, O>,
-        buf: &mut [u8],
-        cx: &mut Context<'_>,
-    ) -> Poll<Result<(), crate::IoError>> {
-        Pin::new(&mut **self).poll_read_extent_with(extent, buf, cx)
-    }
-
     fn poll_read_with_hash<H: crate::Hasher>(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -319,6 +302,27 @@ impl<'a, O: Offset, R: Unpin + PollReader<O>> PollReader<O> for &'a mut R {
         hasher: &mut H,
     ) -> Poll<Result<(), IoError>> {
         Pin::new(&mut **self).poll_seek_complete_with_hash(cx, hasher)
+    }
+}
+
+impl<'a, O: Offset, R: Unpin + RandomAccessPollReader<O>> RandomAccessPollReader<O> for &'a mut R {
+    #[cfg(feature = "alloc")]
+    fn poll_read_extent<A: alloc::alloc::Allocator>(
+        mut self: Pin<&mut Self>,
+        extent: &crate::Extent<O, O>,
+        buf: &mut alloc::vec::Vec<u8, A>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<(), crate::ExtentError>> {
+        Pin::new(&mut **self).poll_read_extent(extent, buf, cx)
+    }
+
+    fn poll_read_extent_with(
+        mut self: Pin<&mut Self>,
+        extent: &crate::Extent<O, O>,
+        buf: &mut [u8],
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<(), crate::IoError>> {
+        Pin::new(&mut **self).poll_read_extent_with(extent, buf, cx)
     }
 }
 
@@ -361,7 +365,9 @@ pub trait AsyncReader<O: Offset>: PollReader<O> + Unpin + Sized {
     fn seek_remaining(&mut self) -> AsyncSeek<O, &mut Self> {
         self.async_seek(self.remaining_size())
     }
+}
 
+pub trait AsyncRandomAccessReader<O: Offset>: RandomAccessPollReader<O> + Unpin {
     #[cfg(feature = "alloc")]
     fn async_read_bytes_in<
         A: alloc::alloc::Allocator,
@@ -401,6 +407,7 @@ pub trait AsyncReader<O: Offset>: PollReader<O> + Unpin + Sized {
 }
 
 impl<O: Offset, R: PollReader<O> + Unpin> AsyncReader<O> for R {}
+impl<O: Offset, R: RandomAccessPollReader<O> + Unpin> AsyncRandomAccessReader<O> for R {}
 
 #[pin_project]
 pub struct AsyncRead<'a, R> {
@@ -554,7 +561,13 @@ impl<O: Offset, R: PollReader<O> + Unpin> Future for AsyncSeek<O, R> {
     }
 }
 
-pub enum AsyncReadExtentWith<'a, O: Offset, R: PollReader<O>, S1: TryInto<O>, S2: TryInto<O>> {
+pub enum AsyncReadExtentWith<
+    'a,
+    O: Offset,
+    R: RandomAccessPollReader<O>,
+    S1: TryInto<O>,
+    S2: TryInto<O>,
+> {
     Setup {
         extent: crate::Extent<S1, S2>,
         buf: &'a mut [u8],
@@ -571,7 +584,7 @@ pub enum AsyncReadExtentWith<'a, O: Offset, R: PollReader<O>, S1: TryInto<O>, S2
 impl<
     'a,
     O: Offset + Unpin,
-    R: PollReader<O> + Unpin,
+    R: RandomAccessPollReader<O> + Unpin,
     S1: TryInto<O> + Unpin,
     S2: TryInto<O> + Unpin,
 > Future for AsyncReadExtentWith<'a, O, R, S1, S2>

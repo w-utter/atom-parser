@@ -2,9 +2,9 @@ mod in_memory {
     #[cfg(any(feature = "async_parsing", feature = "sync_parsing"))]
     use crate::IoError;
     #[cfg(feature = "async_parsing")]
-    use crate::{BackwardsPollReader, PollReader};
+    use crate::{BackwardsPollReader, PollReader, RandomAccessPollReader};
     #[cfg(feature = "sync_parsing")]
-    use crate::{BackwardsReader, Reader};
+    use crate::{BackwardsReader, RandomAccessReader, Reader};
     use crate::{Readable, SwapOffsets};
 
     #[cfg(feature = "async_parsing")]
@@ -133,41 +133,6 @@ mod in_memory {
             Ok(())
         }
 
-        #[cfg(feature = "alloc")]
-        fn read_extent_in<A: alloc::alloc::Allocator>(
-            &self,
-            extent: crate::Extent<usize, usize>,
-            alloc: A,
-        ) -> Result<alloc::boxed::Box<[u8], A>, crate::ExtentError> {
-            if extent.offset + extent.len > self.bytes.bytes().len() {
-                return Err(crate::ExtentError::Io(IoError::UnexpectedEndOfData));
-            }
-
-            let bytes = &self.bytes.bytes()[extent.offset..(extent.offset + extent.len)];
-
-            let mut v = alloc::vec::Vec::new_in(alloc);
-            v.try_reserve_exact(bytes.len())
-                .map_err(|_| alloc::alloc::AllocError)?;
-            v.extend_from_slice(bytes);
-            Ok(v.into_boxed_slice())
-        }
-
-        fn read_extent_with(
-            &self,
-            extent: crate::Extent<usize, usize>,
-            buf: &mut [u8],
-        ) -> Result<(), IoError> {
-            if extent.offset + extent.len > self.bytes.bytes().len() {
-                return Err(IoError::UnexpectedEndOfData);
-            }
-            let bytes = &self.bytes.bytes()[extent.offset..(extent.offset + extent.len)];
-            if bytes.len() > buf.len() {
-                return Err(IoError::Io(core::io::ErrorKind::InvalidData.into()));
-            }
-            buf[..bytes.len()].copy_from_slice(bytes);
-            Ok(())
-        }
-
         fn read_with_hash<H: crate::Hasher>(
             &mut self,
             bytes: &mut [u8],
@@ -226,6 +191,44 @@ mod in_memory {
             let ending_offset = self.offset;
             hasher.hash(&self.bytes.bytes()[starting_offset..ending_offset]);
             Ok(res)
+        }
+    }
+
+    #[cfg(feature = "sync_parsing")]
+    impl RandomAccessReader<usize> for InMemoryReader<'_> {
+        #[cfg(feature = "alloc")]
+        fn read_extent_in<A: alloc::alloc::Allocator>(
+            &self,
+            extent: crate::Extent<usize, usize>,
+            alloc: A,
+        ) -> Result<alloc::boxed::Box<[u8], A>, crate::ExtentError> {
+            if extent.offset + extent.len > self.bytes.bytes().len() {
+                return Err(crate::ExtentError::Io(IoError::UnexpectedEndOfData));
+            }
+
+            let bytes = &self.bytes.bytes()[extent.offset..(extent.offset + extent.len)];
+
+            let mut v = alloc::vec::Vec::new_in(alloc);
+            v.try_reserve_exact(bytes.len())
+                .map_err(|_| alloc::alloc::AllocError)?;
+            v.extend_from_slice(bytes);
+            Ok(v.into_boxed_slice())
+        }
+
+        fn read_extent_with(
+            &self,
+            extent: crate::Extent<usize, usize>,
+            buf: &mut [u8],
+        ) -> Result<(), IoError> {
+            if extent.offset + extent.len > self.bytes.bytes().len() {
+                return Err(IoError::UnexpectedEndOfData);
+            }
+            let bytes = &self.bytes.bytes()[extent.offset..(extent.offset + extent.len)];
+            if bytes.len() > buf.len() {
+                return Err(IoError::Io(core::io::ErrorKind::InvalidData.into()));
+            }
+            buf[..bytes.len()].copy_from_slice(bytes);
+            Ok(())
         }
     }
 
@@ -418,6 +421,40 @@ mod in_memory {
             core::task::Poll::Ready(Ok(()))
         }
 
+        fn poll_read_with_hash<H: crate::Hasher>(
+            self: core::pin::Pin<&mut Self>,
+            cx: &mut core::task::Context<'_>,
+            buf: &mut [u8],
+            hasher: &mut H,
+        ) -> core::task::Poll<Result<(), IoError>> {
+            core::task::ready!(self.poll_read(cx, buf))?;
+            hasher.hash(buf);
+            core::task::Poll::Ready(Ok(()))
+        }
+
+        fn seek_start_with_hash<H: crate::Hasher>(
+            mut self: core::pin::Pin<&mut Self>,
+            cx: &mut core::task::Context<'_>,
+            amt: usize,
+            hasher: &mut H,
+        ) -> Result<(), IoError> {
+            let starting_offset = self.offset;
+            self.as_mut().seek_start(cx, amt)?;
+            let ending_offset = self.offset;
+            hasher.hash(&self.bytes.bytes()[starting_offset..ending_offset]);
+            Ok(())
+        }
+        fn poll_seek_complete_with_hash<H: crate::Hasher>(
+            self: core::pin::Pin<&mut Self>,
+            _: &mut core::task::Context<'_>,
+            _: &mut H,
+        ) -> core::task::Poll<Result<(), IoError>> {
+            core::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[cfg(feature = "async_parsing")]
+    impl RandomAccessPollReader<usize> for InMemoryReader<'_> {
         #[cfg(feature = "alloc")]
         fn poll_read_extent<A: alloc::alloc::Allocator>(
             self: core::pin::Pin<&mut Self>,
@@ -452,37 +489,6 @@ mod in_memory {
             let bytes = &self.bytes.bytes()[extent.offset..(extent.offset + extent.len)];
 
             buf[..bytes.len()].copy_from_slice(bytes);
-            core::task::Poll::Ready(Ok(()))
-        }
-
-        fn poll_read_with_hash<H: crate::Hasher>(
-            self: core::pin::Pin<&mut Self>,
-            cx: &mut core::task::Context<'_>,
-            buf: &mut [u8],
-            hasher: &mut H,
-        ) -> core::task::Poll<Result<(), IoError>> {
-            core::task::ready!(self.poll_read(cx, buf))?;
-            hasher.hash(buf);
-            core::task::Poll::Ready(Ok(()))
-        }
-
-        fn seek_start_with_hash<H: crate::Hasher>(
-            mut self: core::pin::Pin<&mut Self>,
-            cx: &mut core::task::Context<'_>,
-            amt: usize,
-            hasher: &mut H,
-        ) -> Result<(), IoError> {
-            let starting_offset = self.offset;
-            self.as_mut().seek_start(cx, amt)?;
-            let ending_offset = self.offset;
-            hasher.hash(&self.bytes.bytes()[starting_offset..ending_offset]);
-            Ok(())
-        }
-        fn poll_seek_complete_with_hash<H: crate::Hasher>(
-            self: core::pin::Pin<&mut Self>,
-            _: &mut core::task::Context<'_>,
-            _: &mut H,
-        ) -> core::task::Poll<Result<(), IoError>> {
             core::task::Poll::Ready(Ok(()))
         }
     }
@@ -654,9 +660,9 @@ mod file_backed {
     use crate::{IoError, Readable, SwapOffsets};
 
     #[cfg(feature = "async_parsing")]
-    use crate::{BackwardsPollReader, PollReader};
+    use crate::{BackwardsPollReader, PollReader, RandomAccessPollReader};
     #[cfg(feature = "sync_parsing")]
-    use crate::{BackwardsReader, Reader};
+    use crate::{BackwardsReader, RandomAccessReader, Reader};
 
     pub struct FileReader<F, const N: usize> {
         fd: F,
@@ -966,55 +972,6 @@ mod file_backed {
             Ok(())
         }
 
-        #[cfg(feature = "alloc")]
-        fn read_extent_in<A: alloc::alloc::Allocator>(
-            &self,
-            extent: crate::Extent<u64, u64>,
-            alloc: A,
-        ) -> Result<alloc::boxed::Box<[u8], A>, crate::ExtentError> {
-            if extent.offset + extent.len > self.file_len {
-                return Err(crate::ExtentError::Io(IoError::UnexpectedEndOfData));
-            }
-
-            let mut v = alloc::vec::Vec::new_in(alloc);
-            let len: usize = extent
-                .len
-                .try_into()
-                .map_err(|_| crate::ExtentError::IntegerConversion(crate::TryFromIntError))?;
-            v.try_reserve_exact(len)
-                .map_err(|_| alloc::alloc::AllocError)?;
-
-            v.extend(core::iter::repeat(0).take(len));
-
-            let fd = self.fd.borrow();
-            use std::os::unix::fs::FileExt;
-            fd.read_exact_at(v.as_mut_slice(), extent.offset)
-                .map_err(|e| crate::IoError::Io(e))?;
-
-            Ok(v.into_boxed_slice())
-        }
-
-        fn read_extent_with(
-            &self,
-            extent: crate::Extent<u64, u64>,
-            buf: &mut [u8],
-        ) -> Result<(), IoError> {
-            if extent.offset + extent.len > self.file_len {
-                return Err(IoError::UnexpectedEndOfData);
-            } else if extent.len > buf.len() as u64 {
-                return Err(IoError::Io(core::io::ErrorKind::InvalidData.into()));
-            }
-
-            let bytes = &mut buf[..extent.len as usize];
-
-            let fd = self.fd.borrow();
-            use std::os::unix::fs::FileExt;
-            fd.read_exact_at(bytes, extent.offset)
-                .map_err(|e| crate::IoError::Io(e))?;
-
-            Ok(())
-        }
-
         fn read_with_hash<H: crate::Hasher>(
             &mut self,
             bytes: &mut [u8],
@@ -1063,6 +1020,59 @@ mod file_backed {
                     }
                 }
             }
+            Ok(())
+        }
+    }
+
+    impl<F: core::borrow::Borrow<std::fs::File>, const N: usize> RandomAccessReader<u64>
+        for FileReader<F, N>
+    {
+        #[cfg(feature = "alloc")]
+        fn read_extent_in<A: alloc::alloc::Allocator>(
+            &self,
+            extent: crate::Extent<u64, u64>,
+            alloc: A,
+        ) -> Result<alloc::boxed::Box<[u8], A>, crate::ExtentError> {
+            if extent.offset + extent.len > self.file_len {
+                return Err(crate::ExtentError::Io(IoError::UnexpectedEndOfData));
+            }
+
+            let mut v = alloc::vec::Vec::new_in(alloc);
+            let len: usize = extent
+                .len
+                .try_into()
+                .map_err(|_| crate::ExtentError::IntegerConversion(crate::TryFromIntError))?;
+            v.try_reserve_exact(len)
+                .map_err(|_| alloc::alloc::AllocError)?;
+
+            v.extend(core::iter::repeat(0).take(len));
+
+            let fd = self.fd.borrow();
+            use std::os::unix::fs::FileExt;
+            fd.read_exact_at(v.as_mut_slice(), extent.offset)
+                .map_err(|e| crate::IoError::Io(e))?;
+
+            Ok(v.into_boxed_slice())
+        }
+
+        fn read_extent_with(
+            &self,
+            extent: crate::Extent<u64, u64>,
+            buf: &mut [u8],
+        ) -> Result<(), IoError> {
+            if extent.offset + extent.len > self.file_len {
+                return Err(IoError::UnexpectedEndOfData);
+            } else if extent.len > buf.len() as u64 {
+                return Err(IoError::Io(core::io::ErrorKind::InvalidData.into()));
+            }
+
+            let bytes = &mut buf[..extent.len as usize];
+
+            let fd = self.fd.borrow();
+            use std::os::unix::fs::FileExt;
+            fd.read_exact_at(bytes, extent.offset)
+                .map_err(|e| crate::IoError::Io(e))?;
+
             Ok(())
         }
     }
@@ -1747,112 +1757,6 @@ mod file_backed {
             _: &mut core::task::Context<'_>,
         ) -> core::task::Poll<Result<(), IoError>> {
             core::task::Poll::Ready(Ok(()))
-        }
-
-        #[cfg(feature = "alloc")]
-        fn poll_read_extent<A: alloc::alloc::Allocator>(
-            mut self: core::pin::Pin<&mut Self>,
-            extent: &crate::Extent<u64, u64>,
-            buf: &mut alloc::vec::Vec<u8, A>,
-            cx: &mut core::task::Context<'_>,
-        ) -> core::task::Poll<Result<(), crate::ExtentError>> {
-            if self.extent_task.is_some() {
-                if self
-                    .tasks_finished
-                    .load(std::sync::atomic::Ordering::SeqCst)
-                    & Self::EXTENT_TASK
-                    == 0
-                {
-                    return core::task::Poll::Pending;
-                }
-                // clear bit
-                self.tasks_finished
-                    .fetch_and(!Self::EXTENT_TASK, std::sync::atomic::Ordering::SeqCst);
-
-                let bytes = core::mem::take(&mut self.extent_task)
-                    .unwrap()
-                    .join()
-                    .unwrap()?;
-                buf.extend_from_slice(&bytes);
-                return core::task::Poll::Ready(Ok(()));
-            }
-
-            if extent.offset + extent.len > self.file_len {
-                return core::task::Poll::Ready(Err(crate::ExtentError::Io(
-                    IoError::UnexpectedEndOfData,
-                )));
-            }
-
-            let extent = extent.clone();
-            let waker = cx.waker().clone();
-            let fd = self.fd.clone();
-            let len = extent.len;
-            let tasks_finished = self.tasks_finished.clone();
-
-            self.extent_task = Some(std::thread::spawn(move || {
-                let mut v = vec![0; len as usize];
-                use std::os::unix::fs::FileExt;
-                fd.read_exact_at(v.as_mut_slice(), extent.offset)
-                    .map_err(|e| crate::IoError::Io(e))?;
-                tasks_finished.fetch_or(Self::EXTENT_TASK, std::sync::atomic::Ordering::SeqCst);
-                waker.wake_by_ref();
-                Ok(v)
-            }));
-            core::task::Poll::Pending
-        }
-
-        fn poll_read_extent_with(
-            mut self: core::pin::Pin<&mut Self>,
-            extent: &crate::Extent<u64, u64>,
-            buf: &mut [u8],
-            cx: &mut core::task::Context<'_>,
-        ) -> core::task::Poll<Result<(), crate::IoError>> {
-            if self.extent_task.is_some() {
-                if self
-                    .tasks_finished
-                    .load(std::sync::atomic::Ordering::SeqCst)
-                    & Self::EXTENT_TASK
-                    == 0
-                {
-                    return core::task::Poll::Pending;
-                }
-                // clear bit
-                self.tasks_finished
-                    .fetch_and(!Self::EXTENT_TASK, std::sync::atomic::Ordering::SeqCst);
-
-                let bytes = core::mem::take(&mut self.extent_task)
-                    .unwrap()
-                    .join()
-                    .unwrap()?;
-
-                buf[..bytes.len()].copy_from_slice(&bytes);
-                return core::task::Poll::Ready(Ok(()));
-            }
-
-            if extent.offset + extent.len > self.file_len {
-                return core::task::Poll::Ready(Err(IoError::UnexpectedEndOfData));
-            } else if extent.len > buf.len() as u64 {
-                return core::task::Poll::Ready(Err(IoError::Io(
-                    core::io::ErrorKind::InvalidData.into(),
-                )));
-            }
-
-            let extent = extent.clone();
-            let waker = cx.waker().clone();
-            let fd = self.fd.clone();
-            let len = extent.len;
-            let tasks_finished = self.tasks_finished.clone();
-
-            self.extent_task = Some(std::thread::spawn(move || {
-                let mut v = vec![0; len as usize];
-                use std::os::unix::fs::FileExt;
-                fd.read_exact_at(v.as_mut_slice(), extent.offset)
-                    .map_err(|e| crate::IoError::Io(e))?;
-                tasks_finished.fetch_or(Self::EXTENT_TASK, std::sync::atomic::Ordering::SeqCst);
-                waker.wake_by_ref();
-                Ok(v)
-            }));
-            core::task::Poll::Pending
         }
 
         fn poll_read_with_hash<H: crate::Hasher>(
@@ -2673,6 +2577,117 @@ mod file_backed {
             }
 
             self.read_until_task_backwards(cx, len, withstanding);
+            core::task::Poll::Pending
+        }
+    }
+
+    #[cfg(feature = "async_parsing")]
+    impl<const N: usize> RandomAccessPollReader<u64>
+        for AsyncFileReader<std::sync::Arc<std::fs::File>, N>
+    {
+        #[cfg(feature = "alloc")]
+        fn poll_read_extent<A: alloc::alloc::Allocator>(
+            mut self: core::pin::Pin<&mut Self>,
+            extent: &crate::Extent<u64, u64>,
+            buf: &mut alloc::vec::Vec<u8, A>,
+            cx: &mut core::task::Context<'_>,
+        ) -> core::task::Poll<Result<(), crate::ExtentError>> {
+            if self.extent_task.is_some() {
+                if self
+                    .tasks_finished
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    & Self::EXTENT_TASK
+                    == 0
+                {
+                    return core::task::Poll::Pending;
+                }
+                // clear bit
+                self.tasks_finished
+                    .fetch_and(!Self::EXTENT_TASK, std::sync::atomic::Ordering::SeqCst);
+
+                let bytes = core::mem::take(&mut self.extent_task)
+                    .unwrap()
+                    .join()
+                    .unwrap()?;
+                buf.extend_from_slice(&bytes);
+                return core::task::Poll::Ready(Ok(()));
+            }
+
+            if extent.offset + extent.len > self.file_len {
+                return core::task::Poll::Ready(Err(crate::ExtentError::Io(
+                    IoError::UnexpectedEndOfData,
+                )));
+            }
+
+            let extent = extent.clone();
+            let waker = cx.waker().clone();
+            let fd = self.fd.clone();
+            let len = extent.len;
+            let tasks_finished = self.tasks_finished.clone();
+
+            self.extent_task = Some(std::thread::spawn(move || {
+                let mut v = vec![0; len as usize];
+                use std::os::unix::fs::FileExt;
+                fd.read_exact_at(v.as_mut_slice(), extent.offset)
+                    .map_err(|e| crate::IoError::Io(e))?;
+                tasks_finished.fetch_or(Self::EXTENT_TASK, std::sync::atomic::Ordering::SeqCst);
+                waker.wake_by_ref();
+                Ok(v)
+            }));
+            core::task::Poll::Pending
+        }
+
+        fn poll_read_extent_with(
+            mut self: core::pin::Pin<&mut Self>,
+            extent: &crate::Extent<u64, u64>,
+            buf: &mut [u8],
+            cx: &mut core::task::Context<'_>,
+        ) -> core::task::Poll<Result<(), crate::IoError>> {
+            if self.extent_task.is_some() {
+                if self
+                    .tasks_finished
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    & Self::EXTENT_TASK
+                    == 0
+                {
+                    return core::task::Poll::Pending;
+                }
+                // clear bit
+                self.tasks_finished
+                    .fetch_and(!Self::EXTENT_TASK, std::sync::atomic::Ordering::SeqCst);
+
+                let bytes = core::mem::take(&mut self.extent_task)
+                    .unwrap()
+                    .join()
+                    .unwrap()?;
+
+                buf[..bytes.len()].copy_from_slice(&bytes);
+                return core::task::Poll::Ready(Ok(()));
+            }
+
+            if extent.offset + extent.len > self.file_len {
+                return core::task::Poll::Ready(Err(IoError::UnexpectedEndOfData));
+            } else if extent.len > buf.len() as u64 {
+                return core::task::Poll::Ready(Err(IoError::Io(
+                    core::io::ErrorKind::InvalidData.into(),
+                )));
+            }
+
+            let extent = extent.clone();
+            let waker = cx.waker().clone();
+            let fd = self.fd.clone();
+            let len = extent.len;
+            let tasks_finished = self.tasks_finished.clone();
+
+            self.extent_task = Some(std::thread::spawn(move || {
+                let mut v = vec![0; len as usize];
+                use std::os::unix::fs::FileExt;
+                fd.read_exact_at(v.as_mut_slice(), extent.offset)
+                    .map_err(|e| crate::IoError::Io(e))?;
+                tasks_finished.fetch_or(Self::EXTENT_TASK, std::sync::atomic::Ordering::SeqCst);
+                waker.wake_by_ref();
+                Ok(v)
+            }));
             core::task::Poll::Pending
         }
     }

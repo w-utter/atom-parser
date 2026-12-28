@@ -248,7 +248,9 @@ make_atom! {
 
 impl<O: atom_parser::Offset> SubBlocks<O> {
     #[cfg(feature = "sync_parsing")]
-    pub fn read_into<R: atom_parser::Reader<O> + atom_parser::SwapOffsets<O>>(
+    pub fn read_into<
+        R: atom_parser::RandomAccessReader<O> + atom_parser::Reader<O> + atom_parser::SwapOffsets<O>,
+    >(
         &self,
         mut reader: R,
         opts: &atom_parser::ParseOptions,
@@ -261,7 +263,7 @@ impl<O: atom_parser::Offset> SubBlocks<O> {
             let reader = subblock_iter.reader();
             let subblock = subblock?;
             let extent = subblock.data.extent();
-            use atom_parser::Reader;
+            use atom_parser::RandomAccessReader;
             reader.read_extent(extent, &mut subblock_buf)?;
             buf.extend_from_slice(&subblock_buf[..(extent.len as usize)]);
         }
@@ -270,7 +272,10 @@ impl<O: atom_parser::Offset> SubBlocks<O> {
 
     #[cfg(feature = "async_parsing")]
     pub async fn read_into_async<
-        R: atom_parser::PollReader<O> + Unpin + atom_parser::SwapOffsets<O>,
+        R: atom_parser::RandomAccessPollReader<O>
+            + atom_parser::PollReader<O>
+            + Unpin
+            + atom_parser::SwapOffsets<O>,
     >(
         &self,
         mut reader: R,
@@ -288,7 +293,7 @@ impl<O: atom_parser::Offset> SubBlocks<O> {
             let reader = subblock_iter.reader();
             let subblock = subblock?;
             let extent = subblock.data.extent();
-            use atom_parser::AsyncReader;
+            use atom_parser::AsyncRandomAccessReader;
             reader.async_read_extent(extent, &mut subblock_buf).await?;
             buf.extend_from_slice(&subblock_buf[..(extent.len as usize)]);
         }
