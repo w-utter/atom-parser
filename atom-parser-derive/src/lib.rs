@@ -785,6 +785,7 @@ fn format_struct_impl(
 
                             let name = &ty.ident;
                             where_clause.predicates.push(syn::parse_quote!(<#name as ::#KRATE::parse::Parsed>::Output<__Offset>: ::core::marker::Unpin));
+                            where_clause.predicates.push(syn::parse_quote!(<#name as ::#KRATE::parse::Parsed>::Output<usize>: ::core::marker::Unpin));
                         }
                     }
                 }
@@ -992,6 +993,7 @@ fn format_struct_impl(
 
                         let name = &ty.ident;
                         where_clause.predicates.push(syn::parse_quote!(<#name as ::#KRATE::parse::Parsed>::Output<__Offset>: ::core::marker::Unpin));
+                        where_clause.predicates.push(syn::parse_quote!(<#name as ::#KRATE::parse::Parsed>::Output<usize>: ::core::marker::Unpin));
                     }
                 }
             }

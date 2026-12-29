@@ -2011,7 +2011,7 @@ impl StructFieldAttr {
                         #format_reader
                         #format_options
                         let _reserved = <#ty as ::#KRATE::parse::Parse<__Offset>>::parse(reader, &opts)?;
-                        if ::#KRATE::parse_options::Options::options(&opts).error_on_used_reserved_fields && (_reserved != unsafe { ::core::mem::zeroed::<#ty>() }) {
+                        if ::#KRATE::parse_options::Options::options(&opts).error_on_used_reserved_fields && (_reserved != unsafe { ::core::mem::zeroed::<<#ty as ::#KRATE::parse::Parsed>::Output<__Offset>>() }) {
                             return Err(::#KRATE::error::ParseError::UsedReservedField);
                         }
                     }
@@ -2337,20 +2337,7 @@ impl StructFieldAttr {
                 }
             }
             Self::TrailingArray { len } => {
-                if let Some(specified_len) = len {
-                    match specified_len {
-                        SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
-                            quote! {
-                                pub #name: ::#KRATE::trailing::Trailing<__Offset, #ty, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>
-                            }
-                        }
-                        SpecifiedLen::FromPredicate(_) => {
-                            quote! {
-                                pub #name: ::#KRATE::trailing::Trailing<__Offset, #ty>
-                            }
-                        }
-                    }
-                } else if let Some(PayloadLength { ty: len_ty, .. }) = payload_len {
+                if let Some(len_ty) = SpecifiedLen::format_len_ty(len.as_ref(), payload_len) {
                     quote! {
                         pub #name: ::#KRATE::trailing::Trailing<__Offset, #ty, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>
                     }
@@ -2361,20 +2348,7 @@ impl StructFieldAttr {
                 }
             }
             Self::Payload { len } => {
-                if let Some(specified_len) = len {
-                    match specified_len {
-                        SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
-                            quote! {
-                                pub #name: ::#KRATE::payload::Payload<__Offset, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>
-                            }
-                        }
-                        SpecifiedLen::FromPredicate(_) => {
-                            quote! {
-                                pub #name: ::#KRATE::payload::Payload<__Offset>
-                            }
-                        }
-                    }
-                } else if let Some(PayloadLength { ty: len_ty, .. }) = payload_len {
+                if let Some(len_ty) = SpecifiedLen::format_len_ty(len.as_ref(), payload_len) {
                     quote! {
                         pub #name: ::#KRATE::payload::Payload<__Offset, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>
                     }
@@ -2926,6 +2900,20 @@ impl SpecifiedLen {
         };
         Ok((kind, skip_seek))
     }
+
+    fn format_len_ty<'a>(
+        this: Option<&'a Self>,
+        payload_len: Option<&'a PayloadLength>,
+    ) -> Option<&'a syn::Type> {
+        match (this, payload_len) {
+            (Some(specified), _) => match specified {
+                SpecifiedLen::FromPredicate(_) => None,
+                SpecifiedLen::FromExpr(expr) => Some(&expr.ty),
+            },
+            (_, Some(payload_len)) => Some(&payload_len.ty),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -3327,19 +3315,11 @@ pub fn prepare_fields_for_statemachine<'a>(
                     }
                     StructFieldAttr::Payload { len } => {
                         let name = field.ident.clone().unwrap();
-                        let display_ty = if let Some(specified_len) = len {
-                            match specified_len {
-                                SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
-                                    quote!(::#KRATE::payload::Payload<__Offset, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>>)
-                                }
-                                SpecifiedLen::FromPredicate(_) => {
-                                    quote!(::#KRATE::payload::Payload<__Offset>)
-                                }
-                            }
-                        } else if let Some(PayloadLength { ty: len_ty,  ..}) = payload_len {
+
+                        let display_ty = if let Some(len_ty) = SpecifiedLen::format_len_ty(len.as_ref(), payload_len) {
                             quote!(::#KRATE::payload::Payload<__Offset, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>)
                         } else {
-                            quote!(::#KRATE::payload::Payload)
+                            quote!(::#KRATE::payload::Payload<__Offset>)
                         };
                         (name, display_ty, FieldKind::Payload(len.as_ref()))
                     }
@@ -3411,16 +3391,8 @@ pub fn prepare_fields_for_statemachine<'a>(
                     StructFieldAttr::TrailingArray { len } => {
                         let ty = &field.ty;
                         let name = field.ident.clone().unwrap();
-                        let display_ty = if let Some(specified_len ) = len {
-                            match specified_len {
-                                SpecifiedLen::FromExpr(LenFromExpr { ty: len_ty, .. }) => {
-                                    quote!(::#KRATE::trailing::Trailing<__Offset, #ty, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>)
-                                }
-                                SpecifiedLen::FromPredicate(_) => {
-                                    quote!(::#KRATE::trailing::Trailing<__Offset, #ty>)
-                                }
-                            }
-                        } else if let Some(PayloadLength { ty: len_ty, ..}) = payload_len {
+
+                        let display_ty = if let Some(len_ty) = SpecifiedLen::format_len_ty(len.as_ref(), payload_len) {
                             quote!(::#KRATE::trailing::Trailing<__Offset, #ty, <#len_ty as ::#KRATE::parse::Parsed>::Output<__Offset>>)
                         } else {
                             quote!(::#KRATE::trailing::Trailing<__Offset, #ty>)
@@ -3809,6 +3781,7 @@ pub fn format_statemachine_fields(
                         #name: #mod_name #storage_name #storage_ty_generics,
                     })
                 }
+                FieldKind::Payload(_) | FieldKind::Trailing(_) => Some(quote!(#name: #ty,)),
                 _ => Some(quote! {
                     #name: <#ty as ::#KRATE::parse::Parsed>::Output<__Offset>,
                 }),
@@ -4040,7 +4013,7 @@ pub fn format_statemachine_fields(
                     definition_endianess,
                 );
                 Some(quote! {
-                    if ::#KRATE::parse_options::Options::options(&opts).error_on_used_reserved_fields && (#name != unsafe { ::core::mem::zeroed::<#ty>() }) {
+                    if ::#KRATE::parse_options::Options::options(&opts).error_on_used_reserved_fields && (#name != unsafe { ::core::mem::zeroed::<<#ty as ::#KRATE::parse::Parsed>::Output<__Offset>>() }) {
                         *self = Self::Done(reader, #take_opts);
                         return ::core::task::Poll::Ready(Err(::#KRATE::error::ParseError::UsedReservedField));
                     }
@@ -4462,12 +4435,21 @@ pub fn format_async_statemachine(
     }
 
     let mut parse_generics = generics.clone();
+
     parse_generics
         .params
         .push(syn::parse_quote!(__Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin));
     let (parse_impl_generics, _, _) = parse_generics.split_for_impl();
 
-    let struct_generics = generics.clone();
+    let mut struct_generics = generics.clone();
+    let struct_where_clause = struct_generics.where_clause.as_mut().unwrap();
+
+    for param in &struct_generics.params {
+        if let syn::GenericParam::Type(ty) = param {
+            let name = &ty.ident;
+            struct_where_clause.predicates.push(syn::parse_quote!(<#name as ::#KRATE::parse::Parsed>::Output<usize>: ::core::marker::Unpin));
+        }
+    }
     let (_, struct_ty_generics, struct_where_clause) = struct_generics.split_for_impl();
 
     generics.params.push(
@@ -4497,7 +4479,7 @@ pub fn format_async_statemachine(
         }
 
         #[cfg(feature = "async_parsing")]
-        impl #impl_generics Future for #parse_name #type_generics #where_clause {
+        impl #impl_generics Future for #parse_name #type_generics #struct_where_clause {
             type Output = ::core::result::Result<<#struct_name #struct_ty_generics as ::#KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::error::ParseError>;
             fn poll(mut self: ::core::pin::Pin<&mut Self>, cx: &mut ::core::task::Context<'_>) -> ::core::task::Poll<Self::Output> {
                 loop {
@@ -4524,7 +4506,7 @@ pub fn format_async_statemachine(
         }
 
         #[cfg(feature = "async_parsing")]
-        impl #impl_generics ::#KRATE::reader::TakeReader<__Options, __Reader> for #parse_name #type_generics #where_clause {
+        impl #impl_generics ::#KRATE::reader::TakeReader<__Options, __Reader> for #parse_name #type_generics #struct_where_clause {
             fn take_reader(self) -> (__Reader, __Options) {
                 match self {
                     Self::Done(reader, opts) => return (reader, opts),
