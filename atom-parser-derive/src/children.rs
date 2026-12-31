@@ -229,7 +229,7 @@ impl ChildList {
                     }
                 };
                 let name = Self::format_overridden_tag(i);
-                Some(quote!(const #name: #tag_type = #val;))
+                Some(quote!(const #name: <#tag_type as ::#KRATE::parse::Parsed>::Output<usize> = #val;))
             })
             .collect()
     }
