@@ -129,7 +129,7 @@ pub mod character_code;
 pub use character_code::CharacterCode;
 
 pub mod hash;
-pub use hash::{CombinedHasher, FullHasher, Hasher};
+pub use hash::{CombinedHasher, FullHasher, Hasher, WithHashedOutput};
 
 pub mod varint;
 pub use varint::{Varint, ZigZag};
