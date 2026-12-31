@@ -419,13 +419,13 @@ impl ChildList {
 
         let state_transition = if skip_seek {
             quote! {
-                *self = Self::Done(reader, opts);
+                *self = Self::__Done(reader, opts);
                 return ::core::task::Poll::Ready(Ok(child))
             }
         } else {
             quote! {
                 let rest = ::#KRATE::reader::Readable::remaining_size(&reader);
-                *self = Self::Seek(child, ::#KRATE::reader::AsyncSeek::seek(reader, rest), opts);
+                *self = Self::__Seek(child, ::#KRATE::reader::AsyncSeek::seek(reader, rest), opts);
             }
         };
 
@@ -452,7 +452,7 @@ impl ChildList {
                                 let child = match res {
                                     Ok(child) => child,
                                     Err(e) => {
-                                        *self = Self::Done(reader, opts);
+                                        *self = Self::__Done(reader, opts);
                                         return ::core::task::Poll::Ready(Err(e));
                                     }
                                 };

@@ -1144,7 +1144,7 @@ impl AtomField {
                                                 Err(e) => {
                                                     let max_offset = reader.offset();
                                                     let reader = ::#KRATE::reader::TrailingReader::new(reader, max_offset);
-                                                    *self = Self::Done(reader, opts);
+                                                    *self = Self::__Done(reader, opts);
                                                     return ::core::task::Poll::Ready(Err(e));
                                                 }
                                             };
@@ -1157,7 +1157,7 @@ impl AtomField {
                                                     Err(e) => {
                                                         let max_offset = reader.offset();
                                                         let reader = ::#KRATE::reader::TrailingReader::new(reader, max_offset);
-                                                        *self = Self::Done(reader, opts);
+                                                        *self = Self::__Done(reader, opts);
                                                         return ::core::task::Poll::Ready(Err(e));
                                                     }
                                                 }
@@ -1173,7 +1173,7 @@ impl AtomField {
                                                 u => {
                                                     let extent = #KRATE::reader::Readable::extent(&reader);
                                                     let rest = ::#KRATE::reader::Readable::remaining_size(&reader);
-                                                    Self::Seek(Child::Unsupported(::#KRATE::children::UnknownChild::new(u, extent)), ::#KRATE::reader::AsyncSeek::seek(reader, rest), opts)
+                                                    Self::__Seek(Child::Unsupported(::#KRATE::children::UnknownChild::new(u, extent)), ::#KRATE::reader::AsyncSeek::seek(reader, rest), opts)
                                                 }
                                             };
                                         }
@@ -1210,8 +1210,8 @@ impl AtomField {
                                 pub enum AsyncChildParse<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> {
                                     AtomHeader(<::#KRATE::atom_header::AtomHeader as ::#KRATE::parse::AsyncParse<__Offset>>::Fut<__Options, __Reader>),
                                     #(#async_sm)*
-                                    Seek(Child<__Offset>, ::#KRATE::reader::AsyncSeek<__Offset, ::#KRATE::reader::TrailingReader<__Offset, __Reader>>, __Options),
-                                    Done(::#KRATE::reader::TrailingReader<__Offset, __Reader>, __Options),
+                                    __Seek(Child<__Offset>, ::#KRATE::reader::AsyncSeek<__Offset, ::#KRATE::reader::TrailingReader<__Offset, __Reader>>, __Options),
+                                    __Done(::#KRATE::reader::TrailingReader<__Offset, __Reader>, __Options),
                                     Empty,
                                 }
 
@@ -1227,7 +1227,7 @@ impl AtomField {
                                 impl <__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> AsyncChildParse<__Options, __Offset, __Reader> {
                                     pub fn reader(&mut self) -> &mut ::#KRATE::reader::TrailingReader<__Offset, __Reader> {
                                         match self {
-                                            Self::Done(reader, _) => reader,
+                                            Self::__Done(reader, _) => reader,
                                             _ => unreachable!("should not be able to access mid future")
                                         }
                                     }
@@ -1237,7 +1237,7 @@ impl AtomField {
                                 impl <__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> ::#KRATE::reader::TakeReader<__Options, __Reader> for AsyncChildParse<__Options, __Offset, __Reader> {
                                     fn take_reader(self) -> (__Reader, __Options) {
                                         match self {
-                                            Self::Done(reader, opts) => (reader.reader, opts),
+                                            Self::__Done(reader, opts) => (reader.reader, opts),
                                             _ => unreachable!("invalid state of AsyncChildParse")
                                         }
                                     }
@@ -1245,8 +1245,8 @@ impl AtomField {
                                         match self {
                                             Self::AtomHeader(fut) => fut.borrow_reader(),
                                             #(#borrow_reader_variants)*
-                                            Self::Seek(_, seek, opts) => (&mut seek.reader.reader, opts),
-                                            Self::Done(reader, opts) => (&mut reader.reader, opts),
+                                            Self::__Seek(_, seek, opts) => (&mut seek.reader.reader, opts),
+                                            Self::__Done(reader, opts) => (&mut reader.reader, opts),
                                             Self::Empty => unreachable!(),
                                         }
                                     }
@@ -1281,16 +1281,16 @@ impl AtomField {
                                 #[cfg(feature = "async_parsing")]
                                 pub enum #async_children_name<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> {
                                     #(#async_sm)*
-                                    Seek(<#children_name as #KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::reader::AsyncSeek<__Offset, __Reader>, __Options),
-                                    Done(__Reader, __Options),
+                                    __Seek(<#children_name as #KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::reader::AsyncSeek<__Offset, __Reader>, __Options),
+                                    __Done(__Reader, __Options),
                                     Empty,
                                 }
 
                                 #[cfg(feature = "async_parsing")]
                                 pub enum #async_children_name_with_len<__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> {
                                     #(#async_sm_with_len)*
-                                    Seek(<#children_name as #KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::reader::AsyncSeek<__Offset, __Reader>, __Options),
-                                    Done(__Reader, __Options),
+                                    __Seek(<#children_name as #KRATE::parse::Parsed>::Output<__Offset>, ::#KRATE::reader::AsyncSeek<__Offset, __Reader>, __Options),
+                                    __Done(__Reader, __Options),
                                     Empty,
                                 }
 
@@ -1298,15 +1298,15 @@ impl AtomField {
                                 impl <__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> ::#KRATE::reader::TakeReader<__Options, __Reader> for #async_children_name<__Options, __Offset, __Reader> {
                                     fn take_reader(self) -> (__Reader, __Options) {
                                         match self {
-                                            Self::Done(reader, opts) => (reader, opts),
+                                            Self::__Done(reader, opts) => (reader, opts),
                                             _ => unreachable!("invalid state of AsyncChildParse")
                                         }
                                     }
                                     fn borrow_reader(&mut self) -> (&mut __Reader, &__Options) {
                                         match self {
                                             #(#borrow_reader_variants)*
-                                            Self::Seek(_, seek, opts) => (&mut seek.reader, opts),
-                                            Self::Done(reader, opts) => (reader, opts),
+                                            Self::__Seek(_, seek, opts) => (&mut seek.reader, opts),
+                                            Self::__Done(reader, opts) => (reader, opts),
                                             Self::Empty => unreachable!(),
                                         }
                                     }
@@ -1316,15 +1316,15 @@ impl AtomField {
                                 impl <__Options: ::#KRATE::parse_options::Options + ::core::marker::Unpin, __Offset: ::#KRATE::reader::Offset + ::core::marker::Unpin, __Reader: ::#KRATE::reader::PollReader<__Offset> + ::core::marker::Unpin> ::#KRATE::reader::TakeReader<__Options, __Reader> for #async_children_name_with_len<__Options, __Offset, ::#KRATE::reader::TrailingReader<__Offset, __Reader>> {
                                     fn take_reader(self) -> (__Reader, __Options) {
                                         match self {
-                                            Self::Done(reader, opts) => (reader.reader, opts),
+                                            Self::__Done(reader, opts) => (reader.reader, opts),
                                             _ => unreachable!("invalid state of AsyncChildParse")
                                         }
                                     }
                                     fn borrow_reader(&mut self) -> (&mut __Reader, &__Options) {
                                         match self {
                                             #(#borrow_reader_variants_with_len)*
-                                            Self::Seek(_, seek, opts) => (&mut seek.reader.reader, opts),
-                                            Self::Done(reader, opts) => (&mut reader.reader, opts),
+                                            Self::__Seek(_, seek, opts) => (&mut seek.reader.reader, opts),
+                                            Self::__Done(reader, opts) => (&mut reader.reader, opts),
                                             Self::Empty => unreachable!(),
                                         }
                                     }
@@ -1346,21 +1346,21 @@ impl AtomField {
                                             let mut this = ::core::mem::replace(&mut*self, Self::Empty);
                                             match this {
                                                 #(#sm_poll)*
-                                                Self::Seek(child, mut fut, opts) => {
+                                                Self::__Seek(child, mut fut, opts) => {
                                                     match ::core::pin::Pin::new(&mut fut).poll(cx) {
                                                         ::core::task::Poll::Pending => {
-                                                            *self = Self::Seek(child, fut, opts);
+                                                            *self = Self::__Seek(child, fut, opts);
                                                             return ::core::task::Poll::Pending;
                                                         }
                                                         ::core::task::Poll::Ready(res) => {
                                                             let reader = fut.reader;
-                                                            *self = Self::Done(reader, opts);
+                                                            *self = Self::__Done(reader, opts);
                                                             let _ = res?;
                                                             return ::core::task::Poll::Ready(Ok(child))
                                                         }
                                                     }
                                                 }
-                                                Self::Done(..) => panic!("poll after completion"),
+                                                Self::__Done(..) => panic!("poll after completion"),
                                                 Self::Empty => unreachable!(),
                                             }
                                         }
@@ -1409,21 +1409,21 @@ impl AtomField {
                                 match this {
                                     #header_parse
                                     #(#sm_poll)*
-                                    Self::Seek(child, mut fut, opts) => {
+                                    Self::__Seek(child, mut fut, opts) => {
                                         match ::core::pin::Pin::new(&mut fut).poll(cx) {
                                             ::core::task::Poll::Pending => {
-                                                *self = Self::Seek(child, fut, opts);
+                                                *self = Self::__Seek(child, fut, opts);
                                                 return ::core::task::Poll::Pending;
                                             }
                                             ::core::task::Poll::Ready(res) => {
                                                 let reader = fut.reader;
-                                                *self = Self::Done(reader, opts);
+                                                *self = Self::__Done(reader, opts);
                                                 let _ = res?;
                                                 return ::core::task::Poll::Ready(Ok(child))
                                             }
                                         }
                                     }
-                                    Self::Done(..) => panic!("poll after completion"),
+                                    Self::__Done(..) => panic!("poll after completion"),
                                     Self::Empty => unreachable!(),
                                 }
                             }
@@ -3119,7 +3119,7 @@ impl FieldKind<'_> {
                             missed => {
                                 let extent = ::#KRATE::reader::Readable::extent(&reader);
                                 let rest = ::#KRATE::reader::Readable::remaining_size(&reader);
-                                #mod_name #parse_name ::Seek(#mod_name #tagged_name::Unsupported(::#KRATE::children::UnknownChild::new(missed, extent)), ::#KRATE::reader::AsyncSeek::seek(reader, rest), opts)
+                                #mod_name #parse_name ::__Seek(#mod_name #tagged_name::Unsupported(::#KRATE::children::UnknownChild::new(missed, extent)), ::#KRATE::reader::AsyncSeek::seek(reader, rest), opts)
                             }
                         }
                     }
