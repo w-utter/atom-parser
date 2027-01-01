@@ -1024,6 +1024,7 @@ mod file_backed {
         }
     }
 
+    #[cfg(feature = "sync_parsing")]
     impl<F: core::borrow::Borrow<std::fs::File>, const N: usize> RandomAccessReader<u64>
         for FileReader<F, N>
     {
