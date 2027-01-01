@@ -1,0 +1,27 @@
+[package]
+name = "mkv"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+store_unknown_fields = []
+std = ["atom-parser/std"]
+
+sync_parsing = ["atom-parser/sync_parsing"]
+async_parsing = ["atom-parser/async_parsing", "dep:tokio"]
+
+[dev-dependencies]
+# for generating the definitions from the xml schema
+serde = {version = "1.0", features = ["derive"] }
+serde-xml-fast = "2.0"
+reqwest = { version = "0.12", features = ["blocking"] }
+lexical = {git = "https://github.com/Alexhuszagh/rust-lexical", features = ["parse-floats", "parse-integers", "format", "power-of-two"] }
+heck = "0.5"
+
+tokio-stream = {version = "0.1"}
+
+[dependencies]
+atom-parser = { path = "../atom-parser", features = ["provided_readers", "alloc"] }
+
+# only for async runtime and for `StreamExt`
+tokio = {version = "1.53", features = ["rt", "macros", "fs"], optional = true}
