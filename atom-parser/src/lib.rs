@@ -1,4 +1,3 @@
-#![feature(maybe_uninit_array_assume_init)]
 #![feature(core_io)]
 #![cfg_attr(not(feature = "std"), no_std)]
 

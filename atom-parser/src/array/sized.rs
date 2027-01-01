@@ -6,48 +6,102 @@ use crate::{Offset, Options, ParseError};
 #[cfg(feature = "sync_parsing")]
 use crate::{Parse, Reader};
 
-pub struct ArrayGuard<'a, T, const N: usize> {
-    arr: &'a mut [core::mem::MaybeUninit<T>; N],
+pub struct ArrayGuard<T, const N: usize> {
+    arr: core::mem::MaybeUninit<[T; N]>,
     initialized: usize,
 }
 
-impl<'a, T, const N: usize> ArrayGuard<'a, T, N> {
-    pub fn new(arr: &'a mut [core::mem::MaybeUninit<T>; N]) -> Self {
-        Self {
-            arr,
+impl<T, const N: usize> ArrayGuard<T, N> {
+    pub fn new() -> core::mem::DropGuard<Self, fn(Self)> {
+        let arr = Self {
+            arr: core::mem::MaybeUninit::uninit(),
             initialized: 0,
+        };
+        core::mem::DropGuard::new(arr, Self::drop_impl)
+    }
+
+    fn drop_impl(mut self) {
+        // if initialzed should never be > N
+        debug_assert!(self.initialized <= N, "invalid initialized array state");
+        // SAFETY: only dropping items that are initialized
+        unsafe {
+            let arr = core::ptr::slice_from_raw_parts_mut(
+                self.arr.as_mut_ptr().cast::<T>(),
+                self.initialized,
+            );
+            core::ptr::drop_in_place(arr);
         }
     }
 
     pub unsafe fn push(&mut self, item: T) {
         debug_assert!(self.initialized < N, "trying to write past array");
+        let ptr = self.arr.as_mut_ptr().cast::<T>();
         unsafe {
-            let uninit = self.arr.get_unchecked_mut(self.initialized);
-            uninit.write(item);
+            ptr.add(self.initialized).write(item);
         }
         self.initialized += 1;
     }
 
-    pub fn uninit() -> [core::mem::MaybeUninit<T>; N] {
-        [const { core::mem::MaybeUninit::uninit() }; N]
+    pub fn try_push(&mut self, item: T) -> Result<(), T> {
+        if self.fully_initialized() {
+            return Err(item);
+        }
+        // SAFETY: will not overwrite buffer since its not fully initialized yet
+        unsafe { self.push(item) }
+        Ok(())
     }
 
-    pub unsafe fn initialize(arr: [core::mem::MaybeUninit<T>; N]) -> [T; N] {
-        unsafe { core::mem::MaybeUninit::array_assume_init(arr) }
+    pub unsafe fn initialize<F: FnOnce(Self)>(this: core::mem::DropGuard<Self, F>) -> [T; N] {
+        let arr = core::mem::DropGuard::dismiss(this);
+        debug_assert!(
+            arr.initialized == N,
+            "trying to initialize array which is not fully initialized"
+        );
+        unsafe { arr.arr.assume_init() }
+    }
+
+    pub fn fully_initialized(&self) -> bool {
+        self.initialized == N
     }
 }
 
-impl<'a, T, const N: usize> Drop for ArrayGuard<'a, T, N> {
-    fn drop(&mut self) {
-        debug_assert!(self.initialized <= N, "invalid initialized state");
-        if self.initialized == N {
-            return;
-        }
+impl<T, const N: usize> core::ops::Deref for ArrayGuard<T, N> {
+    type Target = [T];
+    fn deref(&self) -> &Self::Target {
+        debug_assert!(
+            self.initialized <= N,
+            "invalid arrayguard initialized state"
+        );
+        let arr = core::ptr::slice_from_raw_parts(self.arr.as_ptr().cast::<T>(), self.initialized);
+        // SAFETY: self.arr is nonnull & &self.arr[..self.initialized] contains initialized elements
+        unsafe { &*arr }
+    }
+}
 
-        for item in &mut self.arr[..self.initialized] {
-            // SAFETY: only iterating over items that are already initialized
-            unsafe { item.assume_init_drop() }
-        }
+impl<T, const N: usize> core::ops::DerefMut for ArrayGuard<T, N> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        debug_assert!(
+            self.initialized <= N,
+            "invalid arrayguard initialized state"
+        );
+        let arr = core::ptr::slice_from_raw_parts_mut(
+            self.arr.as_mut_ptr().cast::<T>(),
+            self.initialized,
+        );
+        // SAFETY: self.arr is nonnull & &self.arr[..self.initialized] contains initialized elements
+        unsafe { &mut *arr }
+    }
+}
+
+impl<T, const N: usize> core::convert::AsRef<[T]> for ArrayGuard<T, N> {
+    fn as_ref(&self) -> &[T] {
+        &*self
+    }
+}
+
+impl<T, const N: usize> core::convert::AsMut<[T]> for ArrayGuard<T, N> {
+    fn as_mut(&mut self) -> &mut [T] {
+        &mut *self
     }
 }
 
@@ -61,14 +115,11 @@ impl<const N: usize, O: Offset, I: Parse<O> + Parsed> Parse<O> for [I; N] {
         reader: &mut T,
         options: P,
     ) -> Result<<Self as Parsed>::Output<O>, ParseError> {
-        let mut arr = ArrayGuard::<<I as Parsed>::Output<O>, N>::uninit();
-        {
-            let mut guard = ArrayGuard::<_, N>::new(&mut arr);
-            for _ in 0..N {
-                let item = I::parse(reader, &options)?;
-                unsafe {
-                    guard.push(item);
-                }
+        let mut arr = ArrayGuard::<<I as Parsed>::Output<O>, N>::new();
+        for _ in 0..N {
+            let item = I::parse(reader, &options)?;
+            unsafe {
+                arr.push(item);
             }
         }
         Ok(unsafe { ArrayGuard::initialize(arr) })
@@ -85,34 +136,11 @@ pub struct ArrayParse<
 > where
     <I as Parsed>::Output<O>: Unpin,
 {
-    initialized: usize,
-    storage: [core::mem::MaybeUninit<<I as Parsed>::Output<O>>; N],
+    storage: core::mem::DropGuard<
+        ArrayGuard<<I as Parsed>::Output<O>, N>,
+        fn(ArrayGuard<<I as Parsed>::Output<O>, N>),
+    >,
     state: AsyncIterState<P, R, I::Fut<P, R>>,
-    _pd: core::marker::PhantomData<O>,
-}
-
-#[cfg(feature = "async_parsing")]
-impl<
-    P: Options + Unpin,
-    O: Offset + Unpin,
-    R: PollReader<O> + Unpin,
-    I: AsyncParse<O> + Unpin,
-    const N: usize,
-> Drop for ArrayParse<P, O, R, I, N>
-where
-    <I as Parsed>::Output<O>: Unpin,
-{
-    fn drop(&mut self) {
-        debug_assert!(self.initialized <= N, "invalid initialized state");
-        if self.initialized == N {
-            return;
-        }
-
-        for item in &mut self.storage[..self.initialized] {
-            // SAFETY: only iterating over items that are already initialized
-            unsafe { item.assume_init_drop() }
-        }
-    }
 }
 
 #[cfg(feature = "async_parsing")]
@@ -151,24 +179,19 @@ where
                                     return Poll::Ready(Err(e));
                                 }
                             };
-                            debug_assert!(self.initialized < N, "trying to write past array");
-                            let idx = self.initialized;
+
+                            // SAFETY: in bounds & aligned write
                             unsafe {
-                                let uninit = self.storage.get_unchecked_mut(idx);
-                                uninit.write(i);
+                                self.storage.push(i);
                             }
-                            self.initialized += 1;
-                            if self.initialized == N {
+
+                            if self.storage.fully_initialized() {
                                 self.state = AsyncIterState::Done(reader, opts);
-                                let finished = core::mem::replace(
-                                    &mut self.storage,
-                                    [const { core::mem::MaybeUninit::uninit() }; N],
-                                );
-                                self.initialized = 0;
+                                let arr = core::mem::replace(&mut self.storage, ArrayGuard::new());
                                 // SAFETY: all items are initialized
-                                let arr = unsafe { ArrayGuard::initialize(finished) };
-                                return Poll::Ready(Ok(arr));
+                                return Poll::Ready(Ok(unsafe { ArrayGuard::initialize(arr) }));
                             }
+
                             self.state = AsyncIterState::Iterating(I::create_fut(reader, opts));
                             continue;
                         }
@@ -176,9 +199,9 @@ where
                 }
                 AsyncIterState::Done(r, o) if N == 0 => {
                     self.state = AsyncIterState::Done(r, o);
-                    // SAFETY: array is empty
+                    // SAFETY: array is empty (=> no items to initialize)
                     return Poll::Ready(Ok(unsafe {
-                        ArrayGuard::initialize([const { core::mem::MaybeUninit::uninit() }; N])
+                        core::mem::MaybeUninit::uninit().assume_init()
                     }));
                 }
                 _ => panic!("AsyncIterState invalid state"),
@@ -224,10 +247,8 @@ where
         };
 
         ArrayParse {
-            initialized: 0,
-            storage: [const { core::mem::MaybeUninit::uninit() }; N],
             state,
-            _pd: core::marker::PhantomData,
+            storage: ArrayGuard::new(),
         }
     }
 }
