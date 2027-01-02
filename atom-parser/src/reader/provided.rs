@@ -44,12 +44,20 @@ mod in_memory {
     }
 
     #[cfg(feature = "alloc")]
+    #[cfg_attr(
+        any(feature = "async_parsing", feature = "sync_parsing"),
+        pin_project::pin_project
+    )]
     pub struct InMemoryReader<'a, A: alloc::alloc::Allocator = alloc::alloc::Global> {
         bytes: Bytes<'a, A>,
         offset: usize,
     }
 
     #[cfg(not(feature = "alloc"))]
+    #[cfg_attr(
+        any(feature = "async_parsing", feature = "sync_parsing"),
+        pin_project::pin_project
+    )]
     pub struct InMemoryReader<'a> {
         bytes: Bytes<'a>,
         offset: usize,
@@ -87,6 +95,9 @@ mod in_memory {
         fn swap_offsets(&mut self, offset: &mut usize) {
             core::mem::swap(&mut self.offset, offset)
         }
+        fn swap_offsets_pin(mut self: core::pin::Pin<&mut Self>, offset: &mut usize) {
+            core::mem::swap(&mut self.offset, offset)
+        }
     }
 
     impl Readable<usize> for InMemoryReader<'_> {
@@ -104,14 +115,12 @@ mod in_memory {
 
     #[cfg(feature = "sync_parsing")]
     impl Reader<usize> for InMemoryReader<'_> {
-        fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
-            let remaining = Readable::remaining_size(self);
-            if remaining < bytes.len() {
-                return Err(IoError::UnexpectedEndOfData);
-            }
-            bytes.copy_from_slice(&self.bytes.bytes()[self.offset..self.offset + bytes.len()]);
-            self.offset += bytes.len();
-            Ok(())
+        fn read<const M: usize>(&mut self) -> Result<&[u8; M], IoError> {
+            let bytes = self.bytes.bytes()[self.offset..]
+                .first_chunk()
+                .ok_or(IoError::UnexpectedEndOfData)?;
+            self.offset += M;
+            Ok(bytes)
         }
 
         fn try_peek<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
@@ -133,15 +142,6 @@ mod in_memory {
             Ok(())
         }
 
-        fn read_with_hash<H: crate::Hasher>(
-            &mut self,
-            bytes: &mut [u8],
-            hasher: &mut H,
-        ) -> Result<(), IoError> {
-            self.read(bytes)?;
-            hasher.hash(bytes);
-            Ok(())
-        }
         fn seek_with_hash<H: crate::Hasher>(
             &mut self,
             amt: usize,
@@ -234,14 +234,12 @@ mod in_memory {
 
     #[cfg(feature = "sync_parsing")]
     impl BackwardsReader<usize> for InMemoryReader<'_> {
-        fn read_back(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
-            let remaining = Readable::offset(self);
-            if remaining < bytes.len() {
-                return Err(IoError::UnexpectedEndOfData);
-            }
-            bytes.copy_from_slice(&self.bytes.bytes()[self.offset - bytes.len()..self.offset]);
-            self.offset -= bytes.len();
-            Ok(())
+        fn read_back<const M: usize>(&mut self) -> Result<&[u8; M], IoError> {
+            let bytes = self.bytes.bytes()[..self.offset]
+                .last_chunk()
+                .ok_or(IoError::UnexpectedEndOfData)?;
+            self.offset -= M;
+            Ok(bytes)
         }
 
         fn try_peek_back<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
@@ -263,15 +261,6 @@ mod in_memory {
             Ok(())
         }
 
-        fn read_back_with_hash<H: crate::Hasher>(
-            &mut self,
-            bytes: &mut [u8],
-            hasher: &mut H,
-        ) -> Result<(), IoError> {
-            self.read(bytes)?;
-            hasher.hash(bytes);
-            Ok(())
-        }
         fn seek_back_with_hash<H: crate::Hasher>(
             &mut self,
             amt: usize,
@@ -327,20 +316,16 @@ mod in_memory {
 
     #[cfg(feature = "async_parsing")]
     impl PollReader<usize> for InMemoryReader<'_> {
-        fn poll_read(
-            mut self: core::pin::Pin<&mut Self>,
+        fn poll_read<const M: usize>(
+            self: core::pin::Pin<&mut Self>,
             _: &mut core::task::Context<'_>,
-            buf: &mut [u8],
-        ) -> core::task::Poll<Result<(), IoError>> {
-            let remaining = Readable::remaining_size(&*self);
-            if remaining < buf.len() {
-                return core::task::Poll::Ready(Err(IoError::UnexpectedEndOfData));
-            }
-
-            buf.copy_from_slice(&self.bytes.bytes()[self.offset..self.offset + buf.len()]);
-            self.offset += buf.len();
-
-            core::task::Poll::Ready(Ok(()))
+        ) -> core::task::Poll<Result<&[u8; M], IoError>> {
+            let this = self.project();
+            let bytes = this.bytes.bytes()[*this.offset..]
+                .first_chunk()
+                .ok_or(IoError::UnexpectedEndOfData)?;
+            *this.offset += M;
+            core::task::Poll::Ready(Ok(bytes))
         }
 
         fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
@@ -421,17 +406,6 @@ mod in_memory {
             core::task::Poll::Ready(Ok(()))
         }
 
-        fn poll_read_with_hash<H: crate::Hasher>(
-            self: core::pin::Pin<&mut Self>,
-            cx: &mut core::task::Context<'_>,
-            buf: &mut [u8],
-            hasher: &mut H,
-        ) -> core::task::Poll<Result<(), IoError>> {
-            core::task::ready!(self.poll_read(cx, buf))?;
-            hasher.hash(buf);
-            core::task::Poll::Ready(Ok(()))
-        }
-
         fn seek_start_with_hash<H: crate::Hasher>(
             mut self: core::pin::Pin<&mut Self>,
             cx: &mut core::task::Context<'_>,
@@ -495,18 +469,16 @@ mod in_memory {
 
     #[cfg(feature = "async_parsing")]
     impl BackwardsPollReader<usize> for InMemoryReader<'_> {
-        fn poll_read_back(
-            mut self: Pin<&mut Self>,
+        fn poll_read_back<'a, const M: usize>(
+            self: Pin<&'a mut Self>,
             _: &mut Context<'_>,
-            bytes: &mut [u8],
-        ) -> Poll<Result<(), IoError>> {
-            let remaining = Readable::offset(&*self);
-            if remaining < bytes.len() {
-                return Poll::Ready(Err(IoError::UnexpectedEndOfData));
-            }
-            bytes.copy_from_slice(&self.bytes.bytes()[self.offset - bytes.len()..self.offset]);
-            self.offset -= bytes.len();
-            Poll::Ready(Ok(()))
+        ) -> Poll<Result<&'a [u8; M], IoError>> {
+            let this = self.project();
+            let bytes = this.bytes.bytes()[..*this.offset]
+                .last_chunk()
+                .ok_or(IoError::UnexpectedEndOfData)?;
+            *this.offset -= M;
+            core::task::Poll::Ready(Ok(bytes))
         }
 
         fn poll_try_peek_back<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
@@ -542,16 +514,6 @@ mod in_memory {
             Poll::Ready(Ok(()))
         }
 
-        fn poll_read_back_with_hash<H: crate::Hasher>(
-            self: Pin<&mut Self>,
-            cx: &mut Context<'_>,
-            bytes: &mut [u8],
-            hasher: &mut H,
-        ) -> Poll<Result<(), IoError>> {
-            core::task::ready!(self.poll_read_back(cx, bytes))?;
-            hasher.hash(bytes);
-            Poll::Ready(Ok(()))
-        }
         fn seek_back_start_with_hash<H: crate::Hasher>(
             mut self: Pin<&mut Self>,
             cx: &mut Context<'_>,
@@ -710,13 +672,16 @@ mod file_backed {
         }
     }
 
-    impl<F, const N: usize> SwapOffsets<u64> for FileReader<F, N> {
+    impl<F: Unpin, const N: usize> SwapOffsets<u64> for FileReader<F, N> {
         fn swap_offsets(&mut self, offset: &mut u64) {
             // remove the offset so that the buffer is invalidated -> new io
             if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
                 self.file_offset += offset as u64;
             }
             core::mem::swap(&mut self.file_offset, offset)
+        }
+        fn swap_offsets_pin(mut self: core::pin::Pin<&mut Self>, offset: &mut u64) {
+            core::pin::Pin::new(&mut *self).swap_offsets(offset)
         }
     }
 
@@ -738,37 +703,37 @@ mod file_backed {
 
     #[cfg(feature = "sync_parsing")]
     impl<F: core::borrow::Borrow<std::fs::File>, const N: usize> Reader<u64> for FileReader<F, N> {
-        fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
+        fn read<const M: usize>(&mut self) -> Result<&[u8; M], IoError> {
             let remaining = Readable::remaining_size(self);
-            if remaining < bytes.len() as u64 {
+            if remaining < M as u64 {
                 return Err(IoError::UnexpectedEndOfData);
             }
 
             assert!(
-                bytes.len() <= N,
-                "more than N bytes read at a time is unsupported at the moment"
+                M <= N,
+                "cannot contiguously read more than N bytes at a time"
             );
 
-            match self.buffer_offset.as_mut() {
+            let buf = match self.buffer_offset.as_mut() {
                 // in cache
-                Some(offset) if N.checked_sub(*offset).unwrap_or_default() > bytes.len() => {
-                    bytes.copy_from_slice(&self.buffer[*offset..*offset + bytes.len()]);
-                    *offset += bytes.len();
+                Some(offset) if let Some(buf) = self.buffer[*offset..].first_chunk() => {
+                    *offset += M;
+                    buf
                 }
                 _ => {
                     if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
                         self.file_offset += offset as u64;
                     }
                     let read_buf = &mut self.buffer[..core::cmp::min(remaining as usize, N)];
+
                     let fd = self.fd.borrow();
                     use std::os::unix::fs::FileExt;
                     fd.read_exact_at(read_buf, self.file_offset)?;
-
-                    bytes.copy_from_slice(&self.buffer[..bytes.len()]);
-                    self.buffer_offset = Some(bytes.len());
+                    self.buffer_offset = Some(M);
+                    read_buf.first_chunk().unwrap()
                 }
-            }
-            Ok(())
+            };
+            Ok(buf)
         }
 
         fn try_peek<F2: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
@@ -972,16 +937,6 @@ mod file_backed {
             Ok(())
         }
 
-        fn read_with_hash<H: crate::Hasher>(
-            &mut self,
-            bytes: &mut [u8],
-            hasher: &mut H,
-        ) -> Result<(), IoError> {
-            self.read(bytes)?;
-            hasher.hash(bytes);
-            Ok(())
-        }
-
         fn seek_with_hash<H: crate::Hasher>(
             &mut self,
             mut amt: u64,
@@ -1082,23 +1037,22 @@ mod file_backed {
     impl<F: core::borrow::Borrow<std::fs::File>, const N: usize> BackwardsReader<u64>
         for FileReader<F, N>
     {
-        fn read_back(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
+        fn read_back<const M: usize>(&mut self) -> Result<&[u8; M], IoError> {
             let remaining = Readable::offset(self);
-            if remaining < bytes.len() as u64 {
+            if remaining < M as u64 {
                 return Err(IoError::UnexpectedEndOfData);
             }
 
             assert!(
-                bytes.len() <= N,
-                "more than N bytes read at a time is unsupported at the moment"
+                M <= N,
+                "cannot contiguously read more than N bytes at a time"
             );
 
-            match self.buffer_offset.as_mut() {
+            let buf = match self.buffer_offset.as_mut() {
                 // in cache
-                Some(offset) if *offset > bytes.len() => {
-                    bytes.copy_from_slice(&self.buffer[*offset - bytes.len()..*offset]);
-                    println!("subtracting {} from offset, @ {}", bytes.len(), *offset);
-                    *offset -= bytes.len();
+                Some(offset) if let Some(buf) = self.buffer[..*offset].last_chunk() => {
+                    *offset -= M;
+                    buf
                 }
                 _ => {
                     if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
@@ -1109,13 +1063,12 @@ mod file_backed {
                     let fd = self.fd.borrow();
                     use std::os::unix::fs::FileExt;
                     fd.read_exact_at(read_buf, self.file_offset - remaining_size as u64)?;
-
-                    bytes.copy_from_slice(&self.buffer[remaining_size - bytes.len()..]);
                     self.file_offset -= remaining_size as u64;
-                    self.buffer_offset = Some(remaining_size - bytes.len());
+                    self.buffer_offset = Some(remaining_size - M);
+                    self.buffer[..remaining_size].last_chunk().unwrap()
                 }
-            }
-            Ok(())
+            };
+            Ok(buf)
         }
 
         fn try_peek_back<F2: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
@@ -1171,16 +1124,6 @@ mod file_backed {
                     self.file_offset -= amt;
                 }
             }
-            Ok(())
-        }
-
-        fn read_back_with_hash<H: crate::Hasher>(
-            &mut self,
-            bytes: &mut [u8],
-            hasher: &mut H,
-        ) -> Result<(), IoError> {
-            self.read(bytes)?;
-            hasher.hash(bytes);
             Ok(())
         }
 
@@ -1400,6 +1343,7 @@ mod file_backed {
         }
     }
 
+    #[pin_project::pin_project]
     pub struct AsyncFileReader<F, const N: usize> {
         fd: F,
         buffer: [u8; N],
@@ -1453,7 +1397,7 @@ mod file_backed {
         }
     }
 
-    impl<F, const N: usize> SwapOffsets<u64> for AsyncFileReader<F, N> {
+    impl<F: Unpin, const N: usize> SwapOffsets<u64> for AsyncFileReader<F, N> {
         fn swap_offsets(&mut self, offset: &mut u64) {
             // remove the offset so that the buffer is invalidated -> new io
             if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
@@ -1466,6 +1410,9 @@ mod file_backed {
             self.tasks_finished
                 .store(0, std::sync::atomic::Ordering::SeqCst);
             core::mem::swap(&mut self.file_offset, offset)
+        }
+        fn swap_offsets_pin(mut self: core::pin::Pin<&mut Self>, offset: &mut u64) {
+            core::pin::Pin::new(&mut *self).swap_offsets(offset)
         }
     }
 
@@ -1488,11 +1435,10 @@ mod file_backed {
 
     #[cfg(feature = "async_parsing")]
     impl<const N: usize> PollReader<u64> for AsyncFileReader<std::sync::Arc<std::fs::File>, N> {
-        fn poll_read(
+        fn poll_read<const M: usize>(
             mut self: core::pin::Pin<&mut Self>,
             cx: &mut core::task::Context<'_>,
-            buf: &mut [u8],
-        ) -> core::task::Poll<Result<(), IoError>> {
+        ) -> core::task::Poll<Result<&[u8; M], IoError>> {
             if self.io_task.is_some() {
                 if self
                     .tasks_finished
@@ -1508,46 +1454,46 @@ mod file_backed {
 
                 let handle = core::mem::take(&mut self.io_task).unwrap();
                 let bytes = handle.join().unwrap();
-                match bytes {
+                return core::task::Poll::Ready(match bytes {
                     Ok(bytes) => {
                         self.buffer = bytes;
-                        buf.copy_from_slice(&self.buffer[..buf.len()]);
-                        self.buffer_offset = Some(buf.len());
-                        return core::task::Poll::Ready(Ok(()));
+                        let this = self.project();
+
+                        let buf = this.buffer.first_chunk().unwrap();
+                        *this.buffer_offset = Some(M);
+                        Ok(buf)
                     }
-                    Err(e) => {
-                        return core::task::Poll::Ready(Err(e));
-                    }
-                }
+                    Err(e) => Err(e),
+                });
             }
 
             let remaining = Readable::remaining_size(&*self);
-            if remaining < buf.len() as u64 {
+            if remaining < M as u64 {
                 return core::task::Poll::Ready(Err(IoError::UnexpectedEndOfData));
             }
 
             assert!(
-                buf.len() <= N,
-                "more than N bytes read at a time is unsupported at the moment"
+                M <= N,
+                "cannot contiguously read more than N bytes at a time"
             );
 
-            match self.buffer_offset.as_mut() {
+            let this = self.project();
+            match this.buffer_offset.as_mut() {
                 // in cache
-                Some(offset) if N.checked_sub(*offset).unwrap_or_default() > buf.len() => {
-                    let ofs = *offset;
-                    *offset += buf.len();
-                    buf.copy_from_slice(&self.buffer[ofs..ofs + buf.len()]);
+                Some(offset) if let Some(buf) = this.buffer[*offset..].first_chunk() => {
+                    *offset += M;
+                    return core::task::Poll::Ready(Ok(buf));
                 }
                 _ => {
-                    if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
-                        self.file_offset += offset as u64;
+                    if let Some(offset) = core::mem::take(this.buffer_offset) {
+                        *this.file_offset += offset as u64;
                     }
 
-                    let file_offset = self.file_offset;
-                    let fd = self.fd.clone();
+                    let file_offset = *this.file_offset;
+                    let fd = this.fd.clone();
                     let waker = cx.waker().clone();
-                    let tasks_finished = self.tasks_finished.clone();
-                    self.io_task = Some(std::thread::spawn(move || {
+                    let tasks_finished = this.tasks_finished.clone();
+                    *this.io_task = Some(std::thread::spawn(move || {
                         let mut bytes = [0; N];
                         let read_buf = &mut bytes[..core::cmp::min(remaining as usize, N)];
 
@@ -1560,7 +1506,6 @@ mod file_backed {
                     return core::task::Poll::Pending;
                 }
             }
-            core::task::Poll::Ready(Ok(()))
         }
 
         fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
@@ -1757,17 +1702,6 @@ mod file_backed {
             self: core::pin::Pin<&mut Self>,
             _: &mut core::task::Context<'_>,
         ) -> core::task::Poll<Result<(), IoError>> {
-            core::task::Poll::Ready(Ok(()))
-        }
-
-        fn poll_read_with_hash<H: crate::Hasher>(
-            self: core::pin::Pin<&mut Self>,
-            cx: &mut core::task::Context<'_>,
-            buf: &mut [u8],
-            hasher: &mut H,
-        ) -> core::task::Poll<Result<(), IoError>> {
-            core::task::ready!(self.poll_read(cx, buf))?;
-            hasher.hash(buf);
             core::task::Poll::Ready(Ok(()))
         }
 
@@ -2098,11 +2032,10 @@ mod file_backed {
     impl<const N: usize> BackwardsPollReader<u64>
         for AsyncFileReader<std::sync::Arc<std::fs::File>, N>
     {
-        fn poll_read_back(
+        fn poll_read_back<const M: usize>(
             mut self: core::pin::Pin<&mut Self>,
             cx: &mut core::task::Context<'_>,
-            buf: &mut [u8],
-        ) -> core::task::Poll<Result<(), IoError>> {
+        ) -> core::task::Poll<Result<&[u8; M], IoError>> {
             if self.io_task.is_some() {
                 if self
                     .tasks_finished
@@ -2118,47 +2051,46 @@ mod file_backed {
 
                 let handle = core::mem::take(&mut self.io_task).unwrap();
                 let bytes = handle.join().unwrap();
-                match bytes {
+                return core::task::Poll::Ready(match bytes {
                     Ok(bytes) => {
                         self.buffer = bytes;
-                        buf.copy_from_slice(&self.buffer[(N - buf.len())..]);
-                        self.buffer_offset = Some(N - buf.len());
-                        self.file_offset -= N as u64;
-                        return core::task::Poll::Ready(Ok(()));
+                        let this = self.project();
+                        let buf = this.buffer[..N].last_chunk().unwrap();
+                        *this.buffer_offset = Some(N - M);
+                        *this.file_offset -= N as u64;
+                        Ok(buf)
                     }
-                    Err(e) => {
-                        return core::task::Poll::Ready(Err(e));
-                    }
-                }
+                    Err(e) => Err(e),
+                });
             }
 
             let remaining = Readable::offset(&*self);
-            if remaining < buf.len() as u64 {
+            if remaining < M as u64 {
                 return core::task::Poll::Ready(Err(IoError::UnexpectedEndOfData));
             }
 
             assert!(
-                buf.len() <= N,
-                "more than N bytes read at a time is unsupported at the moment"
+                M <= N,
+                "cannot contiguously read more than N bytes at a time"
             );
 
-            match self.buffer_offset.as_mut() {
+            let this = self.project();
+            match this.buffer_offset.as_mut() {
                 // in cache
-                Some(offset) if *offset > buf.len() => {
-                    let ofs = *offset;
-                    *offset -= buf.len();
-                    buf.copy_from_slice(&self.buffer[ofs - buf.len()..ofs]);
+                Some(offset) if let Some(buf) = this.buffer[..*offset].last_chunk() => {
+                    *offset -= M;
+                    return core::task::Poll::Ready(Ok(buf));
                 }
                 _ => {
-                    if let Some(offset) = core::mem::take(&mut self.buffer_offset) {
-                        self.file_offset -= offset as u64;
+                    if let Some(offset) = core::mem::take(this.buffer_offset) {
+                        *this.file_offset -= offset as u64;
                     }
 
-                    let file_offset = self.file_offset;
-                    let fd = self.fd.clone();
+                    let file_offset = *this.file_offset;
+                    let fd = this.fd.clone();
                     let waker = cx.waker().clone();
-                    let tasks_finished = self.tasks_finished.clone();
-                    self.io_task = Some(std::thread::spawn(move || {
+                    let tasks_finished = this.tasks_finished.clone();
+                    *this.io_task = Some(std::thread::spawn(move || {
                         let mut bytes = [0; N];
                         let remaining_size = core::cmp::min(remaining as usize, N);
                         let read_buf = &mut bytes[..remaining_size];
@@ -2172,7 +2104,6 @@ mod file_backed {
                     return core::task::Poll::Pending;
                 }
             }
-            core::task::Poll::Ready(Ok(()))
         }
 
         fn poll_try_peek_back<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
@@ -2276,17 +2207,6 @@ mod file_backed {
             self: core::pin::Pin<&mut Self>,
             _: &mut core::task::Context<'_>,
         ) -> core::task::Poll<Result<(), IoError>> {
-            core::task::Poll::Ready(Ok(()))
-        }
-
-        fn poll_read_back_with_hash<H: crate::Hasher>(
-            self: core::pin::Pin<&mut Self>,
-            cx: &mut core::task::Context<'_>,
-            buf: &mut [u8],
-            hasher: &mut H,
-        ) -> core::task::Poll<Result<(), IoError>> {
-            core::task::ready!(self.poll_read(cx, buf))?;
-            hasher.hash(buf);
             core::task::Poll::Ready(Ok(()))
         }
 

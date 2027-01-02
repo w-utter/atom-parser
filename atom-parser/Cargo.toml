@@ -9,7 +9,7 @@ provided_readers = []
 alloc = []
 std = ["alloc"]
 
-sync_parsing = []
+sync_parsing = ["dep:pin-project"]
 async_parsing = ["dep:pin-project", "dep:futures-core"]
 derive = ["dep:atom-parser-derive"]
 

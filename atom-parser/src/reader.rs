@@ -120,11 +120,15 @@ checked_arithmetic! {
 /// to be able to backtrack / read ahead to a known position
 pub trait SwapOffsets<O> {
     fn swap_offsets(&mut self, offset: &mut O);
+    fn swap_offsets_pin(self: core::pin::Pin<&mut Self>, offset: &mut O);
 }
 
 impl<'a, O, S: SwapOffsets<O>> SwapOffsets<O> for &'a mut S {
     fn swap_offsets(&mut self, offset: &mut O) {
         S::swap_offsets(self, offset)
+    }
+    fn swap_offsets_pin(mut self: core::pin::Pin<&mut Self>, offset: &mut O) {
+        self.as_mut().swap_offsets(offset)
     }
 }
 

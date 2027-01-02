@@ -1,7 +1,7 @@
 use crate::{IoError, Offset};
 
 pub trait Reader<O: Offset>: super::Readable<O> {
-    fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError>;
+    fn read<const M: usize>(&mut self) -> Result<&[u8; M], IoError>;
 
     fn try_peek<F: FnOnce(&[u8; M]) -> Result<R, IoError>, R, const M: usize>(
         &mut self,
@@ -33,11 +33,14 @@ pub trait Reader<O: Offset>: super::Readable<O> {
 
     fn seek(&mut self, amt: O) -> Result<(), IoError>;
 
-    fn read_with_hash<H: crate::Hasher>(
+    fn read_with_hash<H: crate::Hasher, const M: usize>(
         &mut self,
-        bytes: &mut [u8],
         hasher: &mut H,
-    ) -> Result<(), IoError>;
+    ) -> Result<&[u8; M], IoError> {
+        let bytes = self.read()?;
+        hasher.hash(bytes);
+        Ok(bytes)
+    }
     fn seek_with_hash<H: crate::Hasher>(&mut self, amt: O, hasher: &mut H) -> Result<(), IoError>;
     fn read_cstr_with_hash<H: crate::Hasher>(&mut self, hasher: &mut H) -> Result<O, IoError> {
         self.read_until_with_hash::<_, _, _, true>(|[b]| *b == 0x0, hasher)
@@ -117,8 +120,8 @@ impl<'a, O: Offset, R: RandomAccessReader<O>> RandomAccessReader<O> for &'a mut 
 }
 
 impl<'a, O: Offset, R: Reader<O>> Reader<O> for &'a mut R {
-    fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
-        R::read(self, bytes)
+    fn read<const M: usize>(&mut self) -> Result<&[u8; M], IoError> {
+        R::read(self)
     }
 
     fn try_peek<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
@@ -132,13 +135,6 @@ impl<'a, O: Offset, R: Reader<O>> Reader<O> for &'a mut R {
         R::seek(self, amt)
     }
 
-    fn read_with_hash<H: crate::Hasher>(
-        &mut self,
-        bytes: &mut [u8],
-        hasher: &mut H,
-    ) -> Result<(), IoError> {
-        R::read_with_hash(self, bytes, hasher)
-    }
     fn seek_with_hash<H: crate::Hasher>(&mut self, amt: O, hasher: &mut H) -> Result<(), IoError> {
         R::seek_with_hash(self, amt, hasher)
     }
@@ -163,7 +159,7 @@ impl<'a, O: Offset, R: Reader<O>> Reader<O> for &'a mut R {
 }
 
 pub trait BackwardsReader<O: Offset>: Reader<O> {
-    fn read_back(&mut self, bytes: &mut [u8]) -> Result<(), IoError>;
+    fn read_back<const M: usize>(&mut self) -> Result<&[u8; M], IoError>;
 
     fn try_peek_back<F: FnOnce(&[u8; M]) -> Result<R, IoError>, R, const M: usize>(
         &mut self,
@@ -187,11 +183,15 @@ pub trait BackwardsReader<O: Offset>: Reader<O> {
 
     fn seek_back(&mut self, amt: O) -> Result<(), IoError>;
 
-    fn read_back_with_hash<H: crate::Hasher>(
+    fn read_back_with_hash<H: crate::Hasher, const M: usize>(
         &mut self,
-        bytes: &mut [u8],
         hasher: &mut H,
-    ) -> Result<(), IoError>;
+    ) -> Result<&[u8; M], IoError> {
+        let bytes = self.read_back()?;
+        hasher.hash(bytes);
+        Ok(bytes)
+    }
+
     fn seek_back_with_hash<H: crate::Hasher>(
         &mut self,
         amt: O,
@@ -200,8 +200,8 @@ pub trait BackwardsReader<O: Offset>: Reader<O> {
 }
 
 impl<'a, O: Offset, R: BackwardsReader<O>> BackwardsReader<O> for &'a mut R {
-    fn read_back(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
-        R::read_back(self, bytes)
+    fn read_back<const M: usize>(&mut self) -> Result<&[u8; M], IoError> {
+        R::read_back(self)
     }
 
     fn try_peek_back<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
@@ -238,13 +238,6 @@ impl<'a, O: Offset, R: BackwardsReader<O>> BackwardsReader<O> for &'a mut R {
         R::seek_back(self, amt)
     }
 
-    fn read_back_with_hash<H: crate::Hasher>(
-        &mut self,
-        bytes: &mut [u8],
-        hasher: &mut H,
-    ) -> Result<(), IoError> {
-        R::read_back_with_hash(self, bytes, hasher)
-    }
     fn seek_back_with_hash<H: crate::Hasher>(
         &mut self,
         amt: O,

@@ -18,9 +18,8 @@ impl<const N: usize, O: Offset> Parse<O> for Bytes<N> {
         reader: &mut T,
         _: P,
     ) -> Result<<Self as Parsed>::Output<O>, ParseError> {
-        let mut arr = [0; N];
-        reader.read(&mut arr)?;
-        Ok(arr)
+        let arr = reader.read()?;
+        Ok(*arr)
     }
 }
 
@@ -31,7 +30,7 @@ pub enum AsyncBytesParse<
     O: Offset + Unpin,
     R: PollReader<O> + Unpin,
 > {
-    Waiting(R, P, [u8; N], core::marker::PhantomData<O>),
+    Waiting(R, P, core::marker::PhantomData<O>),
     Done(R, P),
     Empty,
 }
@@ -49,7 +48,7 @@ impl<const N: usize, P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + U
 
     fn borrow_reader(&mut self) -> (&mut R, &P) {
         match self {
-            Self::Waiting(reader, opts, _, _) => (reader, opts),
+            Self::Waiting(reader, opts, _) => (reader, opts),
             Self::Done(reader, opts) => (reader, opts),
             _ => unreachable!(),
         }
@@ -67,19 +66,23 @@ impl<const N: usize, P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + U
     ) -> core::task::Poll<Self::Output> {
         let this = core::mem::replace(&mut *self, Self::Empty);
         match this {
-            Self::Waiting(mut r, opts, mut arr, _) => {
-                match core::pin::Pin::new(&mut r).poll_read(cx, &mut arr) {
-                    core::task::Poll::Pending => {
-                        *self = Self::Waiting(r, opts, arr, core::marker::PhantomData);
-                        return core::task::Poll::Pending;
-                    }
-                    core::task::Poll::Ready(res) => {
-                        *self = Self::Done(r, opts);
-                        let _ = res?;
-                        return core::task::Poll::Ready(Ok(arr));
-                    }
+            Self::Waiting(mut r, opts, _) => match core::pin::Pin::new(&mut r).poll_read(cx) {
+                core::task::Poll::Pending => {
+                    *self = Self::Waiting(r, opts, core::marker::PhantomData);
+                    return core::task::Poll::Pending;
                 }
-            }
+                core::task::Poll::Ready(res) => {
+                    let arr = match res {
+                        Ok(arr) => *arr,
+                        Err(e) => {
+                            *self = Self::Done(r, opts);
+                            return core::task::Poll::Ready(Err(e.into()));
+                        }
+                    };
+                    *self = Self::Done(r, opts);
+                    return core::task::Poll::Ready(Ok(arr));
+                }
+            },
             Self::Done(..) => panic!("future polled after completion"),
             Self::Empty => unreachable!(),
         }
@@ -93,6 +96,6 @@ impl<const N: usize, O: Offset + Unpin> AsyncParse<O> for Bytes<N> {
         reader: R,
         options: P,
     ) -> Self::Fut<P, R> {
-        AsyncBytesParse::Waiting(reader, options, [0; N], core::marker::PhantomData)
+        AsyncBytesParse::Waiting(reader, options, core::marker::PhantomData)
     }
 }

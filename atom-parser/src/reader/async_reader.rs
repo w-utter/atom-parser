@@ -8,11 +8,10 @@ use pin_project::pin_project;
 /// e.g anything that implements pollreader
 /// also implements asyncreader
 pub trait PollReader<O: Offset>: super::Readable<O> {
-    fn poll_read(
+    fn poll_read<const M: usize>(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<Result<(), IoError>>;
+    ) -> Poll<Result<&[u8; M], IoError>>;
 
     fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
         self: Pin<&mut Self>,
@@ -53,12 +52,15 @@ pub trait PollReader<O: Offset>: super::Readable<O> {
 
     fn poll_seek_complete(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), IoError>>;
 
-    fn poll_read_with_hash<H: crate::Hasher>(
+    fn poll_read_with_hash<H: crate::Hasher, const M: usize>(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: &mut [u8],
         hasher: &mut H,
-    ) -> Poll<Result<(), IoError>>;
+    ) -> Poll<Result<&[u8; M], IoError>> {
+        let bytes = core::task::ready!(self.poll_read(cx))?;
+        hasher.hash(bytes);
+        Poll::Ready(Ok(bytes))
+    }
     fn poll_read_cstr_with_hash<H: crate::Hasher>(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -227,12 +229,11 @@ impl<
 }
 
 impl<'a, O: Offset, R: Unpin + PollReader<O>> PollReader<O> for &'a mut R {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
+    fn poll_read<const M: usize>(
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<Result<(), IoError>> {
-        Pin::new(&mut **self).poll_read(cx, buf)
+    ) -> Poll<Result<&[u8; M], IoError>> {
+        Pin::new(&mut **self.get_mut()).poll_read(cx)
     }
 
     fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
@@ -280,14 +281,6 @@ impl<'a, O: Offset, R: Unpin + PollReader<O>> PollReader<O> for &'a mut R {
         Pin::new(&mut **self).poll_seek_complete(cx)
     }
 
-    fn poll_read_with_hash<H: crate::Hasher>(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-        hasher: &mut H,
-    ) -> Poll<Result<(), IoError>> {
-        Pin::new(&mut **self).poll_read_with_hash(cx, buf, hasher)
-    }
     fn seek_start_with_hash<H: crate::Hasher>(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -641,11 +634,10 @@ impl<
 }
 
 pub trait BackwardsPollReader<O: Offset>: PollReader<O> {
-    fn poll_read_back(
+    fn poll_read_back<const M: usize>(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<Result<(), IoError>>;
+    ) -> Poll<Result<&[u8; M], IoError>>;
 
     fn poll_read_back_until<
         F: FnMut(&[u8; M]) -> bool,
@@ -681,12 +673,15 @@ pub trait BackwardsPollReader<O: Offset>: PollReader<O> {
         cx: &mut Context<'_>,
     ) -> Poll<Result<(), IoError>>;
 
-    fn poll_read_back_with_hash<H: crate::Hasher>(
+    fn poll_read_back_with_hash<H: crate::Hasher, const M: usize>(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: &mut [u8],
         hasher: &mut H,
-    ) -> Poll<Result<(), IoError>>;
+    ) -> Poll<Result<&[u8; M], IoError>> {
+        let bytes = core::task::ready!(self.poll_read_back(cx))?;
+        hasher.hash(bytes);
+        Poll::Ready(Ok(bytes))
+    }
 
     fn seek_back_start_with_hash<H: crate::Hasher>(
         self: Pin<&mut Self>,
@@ -702,12 +697,11 @@ pub trait BackwardsPollReader<O: Offset>: PollReader<O> {
 }
 
 impl<'a, O: Offset, R: BackwardsPollReader<O> + Unpin> BackwardsPollReader<O> for &'a mut R {
-    fn poll_read_back(
-        mut self: Pin<&mut Self>,
+    fn poll_read_back<const M: usize>(
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<Result<(), IoError>> {
-        Pin::new(&mut **self).poll_read_back(cx, buf)
+    ) -> Poll<Result<&[u8; M], IoError>> {
+        Pin::new(&mut **self.get_mut()).poll_read_back(cx)
     }
 
     fn poll_read_back_until<
@@ -757,15 +751,6 @@ impl<'a, O: Offset, R: BackwardsPollReader<O> + Unpin> BackwardsPollReader<O> fo
         cx: &mut Context<'_>,
     ) -> Poll<Result<(), IoError>> {
         Pin::new(&mut **self).poll_seek_back_complete(cx)
-    }
-
-    fn poll_read_back_with_hash<H: crate::Hasher>(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-        hasher: &mut H,
-    ) -> Poll<Result<(), IoError>> {
-        Pin::new(&mut **self).poll_read_back_with_hash(cx, buf, hasher)
     }
 
     fn seek_back_start_with_hash<H: crate::Hasher>(

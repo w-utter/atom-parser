@@ -86,10 +86,8 @@ impl<const N: usize> Parsed for CharacterCode<N> {
 #[cfg(feature = "sync_parsing")]
 impl<const N: usize, O: Offset> Parse<O> for CharacterCode<N> {
     fn parse<T: Reader<O>, P: Options>(reader: &mut T, _: P) -> Result<Self, ParseError> {
-        let mut buf = [0; N];
-
-        reader.read(&mut buf)?;
-        Ok(CharacterCode::new(buf))
+        let buf = reader.read()?;
+        Ok(CharacterCode::new(*buf))
     }
 }
 
@@ -100,7 +98,7 @@ pub enum AsyncCharacterCodeParse<
     O: Offset + Unpin,
     R: PollReader<O> + Unpin,
 > {
-    Waiting(R, P, [u8; N], core::marker::PhantomData<O>),
+    Waiting(R, P, core::marker::PhantomData<O>),
     Done(R, P),
     Empty,
 }
@@ -113,7 +111,7 @@ impl<P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin, const N: u
 
     fn borrow_reader(&mut self) -> (&mut R, &P) {
         match self {
-            Self::Waiting(r, opts, _, _) => (r, opts),
+            Self::Waiting(r, opts, _) => (r, opts),
             Self::Done(r, opts) => (r, opts),
             Self::Empty => unreachable!(),
         }
@@ -131,19 +129,23 @@ impl<const N: usize, P: Options + Unpin, O: Offset + Unpin, R: PollReader<O> + U
     ) -> core::task::Poll<Self::Output> {
         let this = core::mem::replace(&mut *self, Self::Empty);
         match this {
-            Self::Waiting(mut r, opts, mut buf, _) => {
-                match core::pin::Pin::new(&mut r).poll_read(cx, &mut buf) {
-                    core::task::Poll::Pending => {
-                        *self = Self::Waiting(r, opts, buf, core::marker::PhantomData);
-                        return core::task::Poll::Pending;
-                    }
-                    core::task::Poll::Ready(res) => {
-                        let _ = res?;
-                        *self = Self::Done(r, opts);
-                        return core::task::Poll::Ready(Ok(CharacterCode::new(buf)));
-                    }
+            Self::Waiting(mut r, opts, _) => match core::pin::Pin::new(&mut r).poll_read(cx) {
+                core::task::Poll::Pending => {
+                    *self = Self::Waiting(r, opts, core::marker::PhantomData);
+                    return core::task::Poll::Pending;
                 }
-            }
+                core::task::Poll::Ready(res) => {
+                    let buf = match res {
+                        Err(e) => {
+                            *self = Self::Done(r, opts);
+                            return core::task::Poll::Ready(Err(e.into()));
+                        }
+                        Ok(buf) => *buf,
+                    };
+                    *self = Self::Done(r, opts);
+                    return core::task::Poll::Ready(Ok(CharacterCode::new(buf)));
+                }
+            },
             Self::Done(..) => panic!("future polled after completion"),
             Self::Empty => unreachable!(),
         }
@@ -157,6 +159,6 @@ impl<const N: usize, O: Offset + Unpin> AsyncParse<O> for CharacterCode<N> {
         reader: R,
         options: P,
     ) -> Self::Fut<P, R> {
-        AsyncCharacterCodeParse::Waiting(reader, options, [0u8; N], core::marker::PhantomData)
+        AsyncCharacterCodeParse::Waiting(reader, options, core::marker::PhantomData)
     }
 }

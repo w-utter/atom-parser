@@ -8,7 +8,7 @@ use crate::{Parse, Reader};
 
 #[cfg(feature = "async_parsing")]
 pub enum IntegerParse<P, O, R, T, const N: usize> {
-    Waiting(R, P, [u8; N], core::marker::PhantomData<(O, T)>),
+    Waiting(R, P, core::marker::PhantomData<(O, T)>),
     Done(R, P),
     Empty,
 }
@@ -63,14 +63,13 @@ macro_rules! parse_num {
             #[cfg(feature = "sync_parsing")]
             impl <O: Offset> Parse<O> for $i {
                 fn parse<T: Reader<O>, P: Options>(reader: &mut T, options: P) -> Result<Self, ParseError> {
-                    let mut buf = [0; core::mem::size_of::<$i>()];
-                    reader.read(&mut buf)?;
+                    let buf = reader.read()?;
 
                     Ok(if matches!(options.endianess(), Endianess::Big) {
                         // likely path
-                        <$i>::from_be_bytes(buf)
+                        <$i>::from_be_bytes(*buf)
                     } else {
-                        <$i>::from_le_bytes(buf)
+                        <$i>::from_le_bytes(*buf)
                     })
                 }
             }
@@ -79,7 +78,7 @@ macro_rules! parse_num {
             impl <O: Offset + Unpin> AsyncParse<O> for $i {
                 type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = IntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }>;
                 fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(reader: R, options: P) -> Self::Fut<P, R> {
-                    IntegerParse::Waiting(reader, options, [0; _], core::marker::PhantomData)
+                    IntegerParse::Waiting(reader, options, core::marker::PhantomData)
                 }
             }
 
@@ -89,21 +88,29 @@ macro_rules! parse_num {
                 fn poll(mut self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<Self::Output> {
                     let this = core::mem::replace(&mut *self, IntegerParse::Empty);
                     match this {
-                        IntegerParse::Waiting(mut r, opts, mut buf, _) => {
-                            match core::pin::Pin::new(&mut r).poll_read(cx, &mut buf) {
+                        IntegerParse::Waiting(mut r, opts, _) => {
+                            match core::pin::Pin::new(&mut r).poll_read(cx) {
                                 core::task::Poll::Pending => {
-                                    *self = Self::Waiting(r, opts, buf, core::marker::PhantomData);
+                                    *self = Self::Waiting(r, opts, core::marker::PhantomData);
                                     return core::task::Poll::Pending
                                 }
                                 core::task::Poll::Ready(res) => {
-                                    let is_big_endian = matches!(opts.endianess(), Endianess::Big);
+                                    let num = match res {
+                                        Ok(buf) => {
+                                            if matches!(opts.endianess(), Endianess::Big) {
+                                                // likely path
+                                                <$i>::from_be_bytes(*buf)
+                                            } else {
+                                                <$i>::from_le_bytes(*buf)
+                                            }
+                                        }
+                                        Err(e) => {
+                                            *self = Self::Done(r, opts);
+                                            return core::task::Poll::Ready(Err(e.into()));
+                                        }
+                                    };
                                     *self = Self::Done(r, opts);
-                                    return core::task::Poll::Ready(Ok(res.map(|_| if is_big_endian {
-                                        // likely path
-                                        <$i>::from_be_bytes(buf)
-                                    } else {
-                                        <$i>::from_le_bytes(buf)
-                                    })?))
+                                    return core::task::Poll::Ready(Ok(num))
                                 }
                             }
                         }
@@ -150,7 +157,7 @@ macro_rules! parse_integers {
             impl <O: Offset + Unpin> AsyncParse<O> for core::num::NonZero<$i> {
                 type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = NonzeroIntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }>;
                 fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(reader: R, options: P) -> Self::Fut<P, R> {
-                    NonzeroIntegerParse(IntegerParse::Waiting(reader, options, [0; _], core::marker::PhantomData))
+                    NonzeroIntegerParse(IntegerParse::Waiting(reader, options, core::marker::PhantomData))
                 }
             }
 
@@ -158,7 +165,7 @@ macro_rules! parse_integers {
             impl <O: Offset + Unpin> AsyncParse<O> for Option<core::num::NonZero<$i>> {
                 type Fut<P: Options + Unpin, R: PollReader<O> + Unpin> = OptionalNonzeroIntegerParse<P, O, R, $i, { core::mem::size_of::<$i>() }>;
                 fn create_fut<P: Options + Unpin, R: PollReader<O> + Unpin>(reader: R, options: P) -> Self::Fut<P, R> {
-                    OptionalNonzeroIntegerParse(IntegerParse::Waiting(reader, options, [0; _], core::marker::PhantomData))
+                    OptionalNonzeroIntegerParse(IntegerParse::Waiting(reader, options, core::marker::PhantomData))
                 }
             }
 

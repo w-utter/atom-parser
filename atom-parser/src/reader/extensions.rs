@@ -13,7 +13,12 @@ use core::task::{Context, Poll};
 // for things like iterating over collections
 mod backtrack_reader {
     use super::*;
+
+    // FIXME: remove pin_project dependency with sync parsing once
+    // the `pin_ergonomics` feature is stabilized, and the dep is updated
+    #[pin_project::pin_project(PinnedDrop)]
     pub struct BacktrackReader<O, R: SwapOffsets<O>> {
+        #[pin]
         pub reader: R,
         stored_offset: O,
     }
@@ -28,15 +33,20 @@ mod backtrack_reader {
         }
     }
 
-    impl<O, R: SwapOffsets<O>> Drop for BacktrackReader<O, R> {
-        fn drop(&mut self) {
-            self.reader.swap_offsets(&mut self.stored_offset)
+    #[pin_project::pinned_drop]
+    impl<O, R: SwapOffsets<O>> PinnedDrop for BacktrackReader<O, R> {
+        fn drop(self: core::pin::Pin<&mut Self>) {
+            let this = self.project();
+            this.reader.swap_offsets_pin(this.stored_offset)
         }
     }
 
     impl<O, S: SwapOffsets<O>> SwapOffsets<O> for BacktrackReader<O, S> {
         fn swap_offsets(&mut self, offset: &mut O) {
             self.reader.swap_offsets(offset)
+        }
+        fn swap_offsets_pin(self: core::pin::Pin<&mut Self>, offset: &mut O) {
+            self.project().reader.swap_offsets_pin(offset)
         }
     }
 
@@ -51,8 +61,8 @@ mod backtrack_reader {
 
     #[cfg(feature = "sync_parsing")]
     impl<O: Offset, R: Reader<O> + SwapOffsets<O>> Reader<O> for BacktrackReader<O, R> {
-        fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
-            self.reader.read(bytes)
+        fn read<const M: usize>(&mut self) -> Result<&[u8; M], IoError> {
+            self.reader.read()
         }
 
         fn try_peek<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
@@ -66,13 +76,6 @@ mod backtrack_reader {
             self.reader.seek(amt)
         }
 
-        fn read_with_hash<H: crate::Hasher>(
-            &mut self,
-            bytes: &mut [u8],
-            hasher: &mut H,
-        ) -> Result<(), IoError> {
-            self.reader.read_with_hash(bytes, hasher)
-        }
         fn seek_with_hash<H: crate::Hasher>(
             &mut self,
             amt: O,
@@ -132,12 +135,12 @@ mod backtrack_reader {
     impl<O: Offset + Unpin, R: PollReader<O> + SwapOffsets<O> + Unpin> PollReader<O>
         for BacktrackReader<O, R>
     {
-        fn poll_read(
-            mut self: Pin<&mut Self>,
+        fn poll_read<const M: usize>(
+            self: Pin<&mut Self>,
             cx: &mut Context<'_>,
-            buf: &mut [u8],
-        ) -> Poll<Result<(), IoError>> {
-            Pin::new(&mut self.reader).poll_read(cx, buf)
+        ) -> Poll<Result<&[u8; M], IoError>> {
+            let this = self.project();
+            this.reader.poll_read(cx)
         }
 
         fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
@@ -173,15 +176,6 @@ mod backtrack_reader {
             cx: &mut Context<'_>,
         ) -> Poll<Result<(), IoError>> {
             Pin::new(&mut self.reader).poll_seek_complete(cx)
-        }
-
-        fn poll_read_with_hash<H: crate::Hasher>(
-            mut self: Pin<&mut Self>,
-            cx: &mut Context<'_>,
-            buf: &mut [u8],
-            hasher: &mut H,
-        ) -> Poll<Result<(), IoError>> {
-            Pin::new(&mut self.reader).poll_read_with_hash(cx, buf, hasher)
         }
 
         fn poll_read_until_with_hash<
@@ -246,7 +240,9 @@ pub use backtrack_reader::*;
 // e.g nested atoms
 mod trailing_reader {
     pub use super::*;
+    #[pin_project::pin_project]
     pub struct TrailingReader<O, R> {
+        #[pin]
         pub reader: R,
         max_offset: O,
     }
@@ -260,6 +256,9 @@ mod trailing_reader {
     impl<O, S: SwapOffsets<O>> SwapOffsets<O> for TrailingReader<O, S> {
         fn swap_offsets(&mut self, offset: &mut O) {
             self.reader.swap_offsets(offset)
+        }
+        fn swap_offsets_pin(self: core::pin::Pin<&mut Self>, offset: &mut O) {
+            self.project().reader.swap_offsets_pin(offset)
         }
     }
 
@@ -276,8 +275,8 @@ mod trailing_reader {
 
     #[cfg(feature = "sync_parsing")]
     impl<O: Offset, R: Reader<O>> Reader<O> for TrailingReader<O, R> {
-        fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
-            let res: Result<O, _> = bytes.len().try_into();
+        fn read<const M: usize>(&mut self) -> Result<&[u8; M], IoError> {
+            let res: Result<O, _> = M.try_into();
             match res {
                 Ok(len) if len > self.remaining_size() => {
                     return Err(IoError::UnexpectedEndOfData);
@@ -288,8 +287,7 @@ mod trailing_reader {
                 _ => (),
             }
 
-            self.reader.read(bytes)?;
-            Ok(())
+            self.reader.read()
         }
 
         fn try_peek<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
@@ -307,25 +305,6 @@ mod trailing_reader {
             Ok(())
         }
 
-        fn read_with_hash<H: crate::Hasher>(
-            &mut self,
-            bytes: &mut [u8],
-            hasher: &mut H,
-        ) -> Result<(), IoError> {
-            let res: Result<O, _> = bytes.len().try_into();
-            match res {
-                Ok(len) if len > self.remaining_size() => {
-                    return Err(IoError::UnexpectedEndOfData);
-                }
-                Err(_) => {
-                    return Err(IoError::Io(core::io::ErrorKind::FileTooLarge.into()));
-                }
-                _ => (),
-            }
-
-            self.reader.read_with_hash(bytes, hasher)?;
-            Ok(())
-        }
         fn seek_with_hash<H: crate::Hasher>(
             &mut self,
             amt: O,
@@ -397,12 +376,11 @@ mod trailing_reader {
 
     #[cfg(feature = "async_parsing")]
     impl<O: Offset + Unpin, R: PollReader<O> + Unpin> PollReader<O> for TrailingReader<O, R> {
-        fn poll_read(
-            mut self: Pin<&mut Self>,
+        fn poll_read<const M: usize>(
+            self: Pin<&mut Self>,
             cx: &mut Context<'_>,
-            buf: &mut [u8],
-        ) -> Poll<Result<(), IoError>> {
-            let res: Result<O, _> = buf.len().try_into();
+        ) -> Poll<Result<&[u8; M], IoError>> {
+            let res: Result<O, _> = M.try_into();
             match res {
                 Ok(len) if len > self.remaining_size() => {
                     return Poll::Ready(Err(IoError::UnexpectedEndOfData));
@@ -412,8 +390,8 @@ mod trailing_reader {
                 }
                 _ => (),
             }
-
-            Pin::new(&mut self.reader).poll_read(cx, buf)
+            let this = self.project();
+            this.reader.poll_read(cx)
         }
 
         fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
@@ -478,25 +456,6 @@ mod trailing_reader {
             Pin::new(&mut self.reader).poll_seek_complete(cx)
         }
 
-        fn poll_read_with_hash<H: crate::Hasher>(
-            mut self: Pin<&mut Self>,
-            cx: &mut Context<'_>,
-            buf: &mut [u8],
-            hasher: &mut H,
-        ) -> Poll<Result<(), IoError>> {
-            let res: Result<O, _> = buf.len().try_into();
-            match res {
-                Ok(len) if len > self.remaining_size() => {
-                    return Poll::Ready(Err(IoError::UnexpectedEndOfData));
-                }
-                Err(_) => {
-                    return Poll::Ready(Err(IoError::Io(core::io::ErrorKind::FileTooLarge.into())));
-                }
-                _ => (),
-            }
-
-            Pin::new(&mut self.reader).poll_read_with_hash(cx, buf, hasher)
-        }
         fn poll_read_until_with_hash<
             F: FnMut(&[u8; M]) -> bool,
             const M: usize,
@@ -578,8 +537,10 @@ impl<O: core::ops::Add<Output = O> + Copy, R: SwapOffsets<O>>
 
 mod error_detection_reader {
     pub use super::*;
+    #[pin_project::pin_project]
     pub struct ErrorDetectionReader<H, R> {
         hasher: H,
+        #[pin]
         reader: R,
     }
 
@@ -608,8 +569,8 @@ mod error_detection_reader {
 
     #[cfg(feature = "sync_parsing")]
     impl<H: crate::Hasher, O: Offset, R: Reader<O>> Reader<O> for ErrorDetectionReader<H, R> {
-        fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
-            self.reader.read_with_hash(bytes, &mut self.hasher)
+        fn read<const M: usize>(&mut self) -> Result<&[u8; M], IoError> {
+            self.reader.read_with_hash(&mut self.hasher)
         }
 
         fn try_peek<F: FnOnce(&[u8; M]) -> Result<U, IoError>, U, const M: usize>(
@@ -623,13 +584,12 @@ mod error_detection_reader {
             self.reader.seek_with_hash(amt, &mut self.hasher)
         }
 
-        fn read_with_hash<H2: crate::Hasher>(
+        fn read_with_hash<H2: crate::Hasher, const M: usize>(
             &mut self,
-            bytes: &mut [u8],
             hash: &mut H2,
-        ) -> Result<(), IoError> {
+        ) -> Result<&[u8; M], IoError> {
             let mut combined = CombinedHasher::combine_hashes(&mut self.hasher, hash);
-            self.reader.read_with_hash(bytes, &mut combined)
+            self.reader.read_with_hash(&mut combined)
         }
         fn seek_with_hash<H2: crate::Hasher>(
             &mut self,
@@ -671,14 +631,13 @@ mod error_detection_reader {
     impl<H: crate::hash::FullHasher + Unpin, O: Offset + Unpin, R: PollReader<O> + Unpin>
         PollReader<O> for ErrorDetectionReader<H, R>
     {
-        fn poll_read(
-            mut self: Pin<&mut Self>,
+        fn poll_read<const M: usize>(
+            self: Pin<&mut Self>,
             cx: &mut Context<'_>,
-            buf: &mut [u8],
-        ) -> Poll<Result<(), IoError>> {
-            let Self { reader, hasher } = &mut *self;
-            let mut hasher = hasher;
-            Pin::new(reader).poll_read_with_hash(cx, buf, &mut hasher)
+        ) -> Poll<Result<&[u8; M], IoError>> {
+            let this = self.project();
+            let mut hasher = this.hasher;
+            this.reader.poll_read_with_hash(cx, &mut hasher)
         }
 
         fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
@@ -726,16 +685,16 @@ mod error_detection_reader {
             Pin::new(reader).poll_seek_complete_with_hash(cx, &mut hasher)
         }
 
-        fn poll_read_with_hash<H2: crate::Hasher>(
-            mut self: Pin<&mut Self>,
+        fn poll_read_with_hash<H2: crate::Hasher, const M: usize>(
+            self: Pin<&mut Self>,
             cx: &mut Context<'_>,
-            buf: &mut [u8],
             hash: &mut H2,
-        ) -> Poll<Result<(), IoError>> {
-            let Self { reader, hasher } = &mut *self;
-            let mut hasher = hasher;
+        ) -> Poll<Result<&[u8; M], IoError>> {
+            let this = self.project();
+            let mut hasher = this.hasher;
             let mut combined = CombinedHasher::combine_hashes(&mut hasher, hash);
-            Pin::new(reader).poll_read_with_hash(cx, buf, &mut combined)
+
+            this.reader.poll_read_with_hash(cx, &mut combined)
         }
         fn poll_read_until_with_hash<
             F: FnMut(&[u8; M]) -> bool,
@@ -786,7 +745,9 @@ pub use error_detection_reader::*;
 mod backwards_reader {
     pub use super::*;
 
+    #[pin_project::pin_project]
     pub struct BackwardReader<R> {
+        #[pin]
         reader: R,
     }
 
@@ -809,14 +770,17 @@ mod backwards_reader {
         fn swap_offsets(&mut self, offset: &mut O) {
             self.reader.swap_offsets(offset)
         }
+        fn swap_offsets_pin(self: core::pin::Pin<&mut Self>, offset: &mut O) {
+            self.project().reader.swap_offsets_pin(offset)
+        }
     }
 
     #[cfg(feature = "sync_parsing")]
     use crate::BackwardsReader;
     #[cfg(feature = "sync_parsing")]
     impl<O: Offset, R: BackwardsReader<O>> Reader<O> for BackwardReader<R> {
-        fn read(&mut self, bytes: &mut [u8]) -> Result<(), IoError> {
-            self.reader.read_back(bytes)
+        fn read<const M: usize>(&mut self) -> Result<&[u8; M], IoError> {
+            self.reader.read_back()
         }
 
         fn try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
@@ -855,14 +819,6 @@ mod backwards_reader {
             self.reader.seek_back(amt)
         }
 
-        fn read_with_hash<H: crate::Hasher>(
-            &mut self,
-            bytes: &mut [u8],
-            hasher: &mut H,
-        ) -> Result<(), IoError> {
-            self.reader.read_back_with_hash(bytes, hasher)
-        }
-
         fn seek_with_hash<H: crate::Hasher>(
             &mut self,
             amt: O,
@@ -896,12 +852,11 @@ mod backwards_reader {
     use crate::BackwardsPollReader;
     #[cfg(feature = "async_parsing")]
     impl<O: Offset, R: BackwardsPollReader<O> + Unpin> PollReader<O> for BackwardReader<R> {
-        fn poll_read(
-            mut self: Pin<&mut Self>,
+        fn poll_read<const M: usize>(
+            self: Pin<&mut Self>,
             cx: &mut Context<'_>,
-            buf: &mut [u8],
-        ) -> Poll<Result<(), IoError>> {
-            Pin::new(&mut self.reader).poll_read_back(cx, buf)
+        ) -> Poll<Result<&[u8; M], IoError>> {
+            self.project().reader.poll_read_back(cx)
         }
 
         fn poll_try_peek<F: FnOnce(&[u8; M]) -> Result<R2, IoError>, R2, const M: usize>(
@@ -951,15 +906,6 @@ mod backwards_reader {
             cx: &mut Context<'_>,
         ) -> Poll<Result<(), IoError>> {
             Pin::new(&mut self.reader).poll_seek_back_complete(cx)
-        }
-
-        fn poll_read_with_hash<H: crate::Hasher>(
-            mut self: Pin<&mut Self>,
-            cx: &mut Context<'_>,
-            buf: &mut [u8],
-            hasher: &mut H,
-        ) -> Poll<Result<(), IoError>> {
-            Pin::new(&mut self.reader).poll_read_back_with_hash(cx, buf, hasher)
         }
 
         fn seek_start_with_hash<H: crate::Hasher>(
